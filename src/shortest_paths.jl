@@ -145,15 +145,15 @@ end
 # MARK: ShortestPathState
 """
 This type represents the shortest paths for a given set of `trips` with the same origins,
-taken by the same `cyclist`.
+taken by the same `traveler`.
 """
 struct ShortestPathState{Agg,T}
     "trips for which we want to find the shortest paths"
     trips::Vector{T}
     "destinations contained in the trips"
     destinations::Set{Int}
-    "cyclist taking the trips"
-    cyclist::Cyclist
+    "traveler taking the trips"
+    traveler::Traveler
     "predescessor of each node in the shortest path (`predecessor[i]` is the node which leads to node `i` along the shortest path)"
     predecessor::Vector{Int}
     "felt length of the shortest path to each node"
@@ -166,7 +166,7 @@ end
     ShortestPathState(g, trips; aggregator=EmptyDataAggregator)
 
 Constructor for a [`ShortestPathState`](@ref) from a graph `g`
-and a vector of `trips` with the same `origin` and `cyclist` and different `destination`s.
+and a vector of `trips` with the same `origin` and `traveler` and different `destination`s.
 The `aggregator` keyword allows to pass a single aggregator type or a vector of aggregator types.
 When passing a vector, the aggregators are combined into a [`CombinedAggregator`](@ref).
 """
@@ -175,7 +175,7 @@ function ShortestPathState(g, trips; aggregator=EmptyDataAggregator)
 
     destinations = Set(trip.destination for trip in trips)
     @assert length(destinations) == length(trips) "the destinations of all trips must be unique"
-    @assert all(trip -> trip.cyclist == trips[1].cyclist, trips) "all trips must have the same cyclist"
+    @assert all(trip -> trip.traveler == trips[1].traveler, trips) "all trips must have the same traveler"
 
     aggregator_instance = if aggregator isa Vector
         CombinedAggregator([a(g, trips[1].origin) for a in aggregator])
@@ -186,7 +186,7 @@ function ShortestPathState(g, trips; aggregator=EmptyDataAggregator)
     state = ShortestPathState(
         trips,
         destinations,
-        trips[1].cyclist,
+        trips[1].traveler,
         zeros(Int, nv(g)),
         fill(Inf, nv(g)),
         aggregator_instance
@@ -274,7 +274,7 @@ end
 # MARK: solve shortest paths
 """
 Prepare data-structures which are only needed to run the shortest path algorithm.
-Returns a tuple `(queue, visited, on_bike_path, bike_path_ends)`.
+Returns a tuple `(queue, visited)`.
 """
 function build_dynamic_variables(state)
     queue = PriorityQueue{Int,Float64}()
@@ -282,30 +282,28 @@ function build_dynamic_variables(state)
 
     n_nodes = length(state.felt_length)
     visited = zeros(Bool, n_nodes)
-    on_bike_path = zeros(Bool, n_nodes)
-    bike_path_ends = zeros(Int, n_nodes)
 
-    return queue, visited, on_bike_path, bike_path_ends
+    return queue, visited
 end
 
 """
-    shortest_paths(g::AbstractGraph, origin, cyclist::Cyclist; aggregator=EmptyDataAggregator)
-    shortest_paths(g::AbstractGraph, origin, destination, cyclist::Cyclist; aggregator=EmptyDataAggregator)
-    shortest_paths(g::AbstractGraph, origin, destinations::Set, cyclist::Cyclist; aggregator=EmptyDataAggregator)
+    shortest_paths(g::AbstractGraph, origin, traveler::Traveler; aggregator=EmptyDataAggregator)
+    shortest_paths(g::AbstractGraph, origin, destination, traveler::Traveler; aggregator=EmptyDataAggregator)
+    shortest_paths(g::AbstractGraph, origin, destinations::Set, traveler::Traveler; aggregator=EmptyDataAggregator)
 
-Convenience functions to solve shortest path(s) on a graph `g` for a given `cyclist` starting at `origin`. 
+Convenience functions to solve shortest path(s) on a graph `g` for a given `traveler` starting at `origin`. 
 """
 function shortest_paths end
 
-function shortest_paths(g::AbstractGraph, origin, cyclist::Cyclist; aggregator=EmptyDataAggregator)
-    shortest_paths(g, origin, Set(1:nv(g)), cyclist; aggregator=aggregator)
+function shortest_paths(g::AbstractGraph, origin, traveler::Traveler; aggregator=EmptyDataAggregator)
+    shortest_paths(g, origin, Set(1:nv(g)), traveler; aggregator=aggregator)
 end
-function shortest_paths(g::AbstractGraph, origin, destination, cyclist::Cyclist; aggregator=EmptyDataAggregator)
-    shortest_paths(g, origin, Set(destination), cyclist; aggregator=aggregator)
+function shortest_paths(g::AbstractGraph, origin, destination, traveler::Traveler; aggregator=EmptyDataAggregator)
+    shortest_paths(g, origin, Set(destination), traveler; aggregator=aggregator)
 end
 
-function shortest_paths(g::AbstractGraph, origin, destinations::Set, cyclist::Cyclist; aggregator=EmptyDataAggregator)
-    trips = [Trip(origin, dest, 1.0, cyclist, 0.0) for dest in destinations]
+function shortest_paths(g::AbstractGraph, origin, destinations::Set, traveler::Traveler; aggregator=EmptyDataAggregator)
+    trips = [Trip(i, origin, dest, 1.0, traveler, 0.0) for (i, dest) in enumerate(destinations)]
 
     # allocate all datastructures needed to solve shortest paths
     state = ShortestPathState(g, trips; aggregator=aggregator)
@@ -320,10 +318,10 @@ end
 # this thing should at best be allocation free
 """
 Solves the [`ShortestPathState`](@ref) in `state` on graph `g` using the Dijkstra algorithm.
-Needs to be provided with the `queue`, `visited`, `on_bike_path`, and `bike_path_ends`.
+Needs to be provided with the `queue` and `visited`.
 (See [`build_dynamic_variables`](@ref).)
 """
-function solve_shortest_paths!(state::ShortestPathState, queue, visited, on_bike_path, bike_path_ends, g)
+function solve_shortest_paths!(state::ShortestPathState, queue, visited, g)
     num_dests_found = 0
 
     while !isempty(queue)
@@ -342,26 +340,13 @@ function solve_shortest_paths!(state::ShortestPathState, queue, visited, on_bike
             visited[v] && continue
             current_edge = edges(g)[(u, v)]
             current_node = nodes(g)[v]
+            
+            utility_factor = 1 + slope_penalty(current_edge, state.traveler) + speed_limit_impact(current_edge, state.traveler) + bike_infrastructure_impact(current_edge, state.traveler; check_bp=true)
+            time_penalty = intersection_impact(current_node, state.traveler)
 
-            speed_penalty = slope_penalty(current_edge, state.cyclist) * car_penalty(current_edge, state.cyclist; check_bp=true)
-
-            ip = intersection_penalty(current_node, state.cyclist)
-            tp = turn_penalty(current_edge, state.cyclist, state.predecessor[u])
-            bpep = bike_path_end_penalty(current_edge, state.cyclist, on_bike_path[u], bike_path_ends[u])
-            etp = edge_time_penalty(current_edge, state.cyclist)
-            time_penalty = ip + tp + bpep + etp
-
-            tentative_felt_length = state.felt_length[u] + (weight(current_edge) / (speed_penalty * state.cyclist.speed)) + time_penalty
+            tentative_felt_length = state.felt_length[u] + ((weight(current_edge) * utility_factor) / state.traveler.speed) + time_penalty
             if tentative_felt_length < state.felt_length[v]
                 state.felt_length[v] = tentative_felt_length
-
-                on_bike_path[v] = current_edge.bike_path
-
-                if on_bike_path[u] && !on_bike_path[v]
-                    bike_path_ends[v] = bike_path_ends[u] + 1
-                else
-                    bike_path_ends[v] = bike_path_ends[u]
-                end
 
                 state.predecessor[v] = u
                 # dispatch reasons
@@ -407,17 +392,28 @@ function edges_from_path(state, destination)
 end
 
 """
+Demand `n` weighted by `distance`, checks if distance is finite and positive for n > 0.
+"""
+@inline function demand_weighted_distance(n::Float64, distance::Float64)
+    n == 0 && return 0.0
+
+    (isfinite(distance) && distance >= 0) || throw(DomainError(distance, "Positive demand assigned to an unavailable route"))
+
+    return n * distance
+end
+
+"""
 Get the total felt distance travelled per trip in the solved `state`.
 """
 function tripwise_total_felt_distance_traveled(state)
-    return Dict(trip.destination => number_of_users(trip, state) * state.felt_length[trip.destination] for trip in state.trips)
+    return Dict(trip.destination => demand_weighted_distance(number_of_users(trip), state.felt_length[trip.destination]) for trip in state.trips)
 end
 
 """
 Get the total felt distance travelled for all trips in the solved `state`.
 """
 function total_felt_distance_traveled(state)
-    return sum(number_of_users(trip, state) * state.felt_length[trip.destination] for trip in state.trips)
+    return sum(demand_weighted_distance(number_of_users(trip), state.felt_length[trip.destination]) for trip in state.trips)
 end
 
 """
@@ -428,10 +424,151 @@ function utility(state)
 end
 
 """
-Get the consumer surplus for all trips in the solved `state`.
+Log contribution of one mode to the baseline-relative OD utility.
+
+Preserves the original formula's baseline support: a mode with zero
+baseline availability contributes zero, even if it becomes available later.
 """
-function consumer_surplus(state)
-    return sum(0.5 * (trip.number_of_users + number_of_users(trip, state)) * (trip.t_0 - state.felt_length[trip.destination]) for trip in state.trips)
+function relative_utility_logterm(trip::VariableTrip, t::Float64)
+    logw0 = reference_log_share(trip)
+
+    # Check this first: baseline t_0 may be Inf or a sentinel.
+    logw0 == -Inf && return -Inf
+
+    isnan(t) &&
+        throw(DomainError(t, "Travel time must not be NaN"))
+
+    # Unavailable current modes contribute zero to the sum.
+    mode_available(t) || return -Inf
+
+    mode_available(trip.t_0) ||
+        throw(ArgumentError(
+            "Trip $(trip.id) has positive baseline share " *
+            "but an unavailable baseline travel time",
+        ))
+
+    change = trip.beta * (t - trip.t_0)
+
+    isfinite(change) ||
+        throw(DomainError(
+            change,
+            "Nonfinite beta*(t - t_0) for trip $(trip.id)",
+        ))
+
+    return logw0 + change
+end
+
+
+"""
+Get the utility for all traveler types of a single od pair.
+`od_pair_state_idxs` contains the indices of the shortest path states
+for all modes for this od pair.
+"""
+function od_utility(states, od_pair_state_idxs)
+    isempty(od_pair_state_idxs) &&
+        throw(ArgumentError("Cannot calculate utility for an empty OD"))
+
+    first_state_idx, first_trip_idx = first(od_pair_state_idxs)
+    first_trip = states[first_state_idx].trips[first_trip_idx]
+    N = first_trip.total_number_of_users
+
+    N == 0 && return 0.0
+
+    terms = Vector{Float64}(undef, length(od_pair_state_idxs))
+
+    for (i, (state_idx, trip_idx)) in enumerate(od_pair_state_idxs)
+        state = states[state_idx]
+        trip = state.trips[trip_idx]
+
+        terms[i] = relative_utility_logterm(trip, state.felt_length[trip.destination])
+    end
+
+    return -N * logsumexp(terms)
+end
+
+"""
+Get the network utility for all trips in the solved shortest path `states`.
+"""
+function network_utility(states, trips_od_to_state_idxs_mapping)
+    if states[1].trips isa Vector{VariableTrip}
+        od_pairs = collect(values(trips_od_to_state_idxs_mapping))
+
+        od_sum_terms = Vector{Float64}(undef, length(od_pairs))
+        Threads.@threads :static for i in eachindex(od_pairs)
+            @inbounds od_sum_terms[i] = od_utility(states, od_pairs[i])
+        end
+        return sum(od_sum_terms)
+    else
+        return sum(utility(state) for state in states)
+    end
+end
+
+# Preserve the project's existing convention:
+# positive finite time = available mode.
+@inline mode_available(t::Float64) = isfinite(t) && t > 0
+
+"""
+Return the current log weight, or -Inf for an unavailable mode.
+
+Nonfinite model parameters and arithmetic overflow are errors, not
+unavailable modes.
+"""
+function mode_logweight(trip::VariableTrip, t::Float64)
+    isfinite(trip.eta) || throw(DomainError(trip.eta, "eta must be finite"))
+    isfinite(trip.beta) || throw(DomainError(trip.beta, "beta must be finite"))
+    isnan(t) && throw(DomainError(t, "Travel time must not be NaN"))
+
+    mode_available(t) || return -Inf
+
+    v = trip.eta + trip.beta * t
+
+    isfinite(v) ||
+        throw(DomainError(
+            v,
+            "Nonfinite eta + beta*t for trip $(trip.id); " *
+            "check parameter magnitudes and travel-time units",
+        ))
+
+    return v
+end
+
+"""
+Update current mode weights once per OD pair.
+"""
+function set_trip_weight!(states, trips_od_to_state_idxs_mapping)
+    isempty(states) && return states
+    states[1].trips isa AbstractVector{VariableTrip} || return states
+
+    for (od, indices) in trips_od_to_state_idxs_mapping
+        isempty(indices) && throw(ArgumentError("Empty state mapping for OD $od"))
+
+        logweights = Vector{Float64}(undef, length(indices))
+
+        for (i, (state_idx, trip_idx)) in enumerate(indices)
+            state = states[state_idx]
+            trip = state.trips[trip_idx]
+            t = state.felt_length[trip.destination]
+
+            logweights[i] = mode_logweight(trip, t)
+        end
+
+        shift = maximum(logweights)
+
+        shift == -Inf && throw(ArgumentError("No available modes for OD $od"))
+
+        # Every shifted weight is <= 0, and at least one is exactly 0.
+        logweights .-= shift
+        lognormalizer = logsumexp(logweights)
+
+        for (i, (state_idx, trip_idx)) in enumerate(indices)
+            trip = states[state_idx].trips[trip_idx]
+
+            trip.log_p_t = logweights[i]
+            trip.log_p_t_norm = lognormalizer
+        end
+    end
+
+    return states
 end
 
 """
@@ -456,9 +593,8 @@ function real_distance_traveled_on(state, street_type=:all)
     else
         throw(ArgumentError("street_type must be one of :all, :primary, :secondary, :tertiary, :residential, :bike_path"))
     end
-    sum(number_of_users(trip, state) * real_distances[trip.destination] for trip in state.trips)
+    sum(demand_weighted_distance(number_of_users(trip), real_distances[trip.destination]) for trip in state.trips)
 end
-
 
 """
 Get the number of users which had to travel on the street at some point of their journey in the solved `state`.
@@ -466,11 +602,11 @@ Assumes that `state.data_aggregator` is an [`EverythingAggregator`](@ref).
 """
 function number_on_street(state)
     on_street = state.data_aggregator.on_street.on_street  # everything aggregator
-    sum(number_of_users(trip, state) * on_street[trip.destination] for trip in state.trips)
+    sum(number_of_users(trip) * on_street[trip.destination] for trip in state.trips)
 end
 
-"Returns the length of an edge, with the caveat that edited bike highways have a length of `Inf`."
-weight(edge) = edge.edited && edge.bike_highway ? Inf : edge.length
+"Returns the length of an edge, with the caveat that edited edges built from scratch have a length of `Inf`."
+weight(edge) = edge.edited && edge.built_from_scratch ? Inf : edge.length
 
 """
 Creates a vector of solved shortest path states from a graph `g` and a dictionary of `trips`,
@@ -478,16 +614,25 @@ indexed by their origin.
 """
 function create_shortest_path_states(g, trips::Dict{Int,Vector{T}}; aggregator=EverythingAggregator) where {T}
     shortest_path_states = ShortestPathState{aggregator,T}[]
+    od_to_state_idxs_mapping = Dict{Tuple{Int,Int},Vector{Tuple{Int,Int}}}()
+    sps_idx = 1
     for (origin, same_origin_trips) in trips
-        for cyclist_id in unique(trip.cyclist.id for trip in same_origin_trips)
-            same_cyclist_trips = [trip for trip in same_origin_trips if trip.cyclist.id == cyclist_id]
-
-            push!(shortest_path_states, ShortestPathState(g, same_cyclist_trips, aggregator=aggregator))
+        for traveler_id in unique(trip.traveler.id for trip in same_origin_trips)
+            same_traveler_trips = [trip for trip in same_origin_trips if trip.traveler.id == traveler_id]
+            push!(shortest_path_states, ShortestPathState(g, same_traveler_trips, aggregator=aggregator))
+            for (trip_idx, trip) in enumerate(shortest_path_states[sps_idx].trips)
+                if !haskey(od_to_state_idxs_mapping, (origin, trip.destination))
+                    od_to_state_idxs_mapping[(origin, trip.destination)] = Int[]
+                end
+                push!(od_to_state_idxs_mapping[(origin, trip.destination)], (sps_idx, trip_idx))
+            end
+            sps_idx += 1
         end
     end
     Threads.@threads for shortest_path_state in shortest_path_states
         dynamic_vars = build_dynamic_variables(shortest_path_state)
         solve_shortest_paths!(shortest_path_state, dynamic_vars..., g)
     end
-    return shortest_path_states
+    state_idxs_same_od_mapping = Dict(idx => idxs for (_, idxs) in od_to_state_idxs_mapping for idx in idxs)
+    return shortest_path_states, od_to_state_idxs_mapping, state_idxs_same_od_mapping
 end

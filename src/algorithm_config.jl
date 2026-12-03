@@ -7,21 +7,23 @@ This type collects all the configuration-options for the main algorithm
     buildup::Bool
     "`true` if the existing bike infrastructure should be preserved, `false` if it should be overwritten."
     use_existing_infrastructure::Bool
+    "Additional edges with exisiting infrastructure."
+    add_exinf_edges::Dict{Tuple{Int, Int}, Int}
     "`true` if blocked streets (streets on which no bike path is allowed to be built)
     should be preserved, `false` if they should be overwritten."
-    use_blocked_streets::Bool
+    use_blocked_infrastructure::Bool
     "Additional blocked streets."
-    add_blocked_streets::Vector{Tuple{Int, Int}}
-    "`true` if bike highways should be used, `false` otherwise."
-    use_bike_highways::Bool
+    add_blocked_edges::Vector{Tuple{Int, Int}}
+    "`true` if we use assume edges can be built from scratch, `false` otherwise."
+    built_from_scratch::Bool
     "`true` if edge loads should be saved in the result of the algorithm, `false` otherwise."
     save_edge_loads::Bool
-    "`true` if the graph should be treated as undirected, `false` if it should be kept directed."
-    undirected::Bool
     "mode by which the algorithm chooses to find the next edge to add/remove (see [`AbstractMinmode`](@ref))."
     minmode::T
-    "marginal utility of travel time for bikes which is used with [`VariableTrip`](@ref)"
-    beta::Float64
+    "`true` if only trips with affected load > 0 should be recalculated, `false` if all trips should be recaluclated always."
+    check_load::Bool
+    "reference mode for mode choice fit"
+    reference_mode::Int
 end
 
 function Base.show(io::IO, ::MIME"text/plain", config::T) where {T<:AlgorithmConfig}
@@ -45,18 +47,12 @@ deser_minmode(::Val{:CyclistsLengthNormed}, _) = CyclistsLengthNormed()
 deser_minmode(::Val{:TotalDetour}, _) = TotalDetour()
 deser_minmode(::Val{:TotalDetourPerLength}, _) = TotalDetourPerLength()
 deser_minmode(::Val{:TotalDetourPerCost}, _) = TotalDetourPerCost()
-deser_minmode(::Val{:NormalizedTravelTimePenalty}, _) = NormalizedTravelTimePenalty()
 deser_minmode(::Val{:TotalTravelTimeEstimation}, _) = TotalTravelTimeEstimation()
 deser_minmode(::Val{:TotalTravelTimeEstimationCapped}, _) = TotalTravelTimeEstimationCapped()
 deser_minmode(::Val{:TotalTravelTimeEstimationPerLength}, _) = TotalTravelTimeEstimationPerLength()
 deser_minmode(::Val{:TotalTravelTimeEstimationCappedPerLength}, _) = TotalTravelTimeEstimationCappedPerLength()
 deser_minmode(::Val{:TotalTravelTimeEstimationPerCost}, _) = TotalTravelTimeEstimationPerCost()
 deser_minmode(::Val{:TotalTravelTimeEstimationCappedPerCost}, _) = TotalTravelTimeEstimationCappedPerCost()
-deser_minmode(::Val{:TotalTravelTimeEstimationUncapped}, _) = TotalTravelTimeEstimationUncapped()
-deser_minmode(::Val{:TravelTimeBenefits}, _) = TravelTimeBenefits()
-deser_minmode(::Val{:TravelTimeBenefitsPerCost}, _) = TravelTimeBenefitsPerCost()
-deser_minmode(::Val{:TravelTimeBenefitsHealthBenefits}, _) = TravelTimeBenefitsHealthBenefits()
-deser_minmode(::Val{:TravelTimeAndHealthBenefitsPerCost}, _) = TravelTimeAndHealthBenefitsPerCost()
 function deser_minmode(::Val{:FixedOrderMinmode}, data)
     if typeof(data["data"]["order"][1]) <: Int
         FixedOrderMinmode(convert(Vector{Int}, data["data"]["order"]))
@@ -69,4 +65,20 @@ end
 
 function Serde.deser(::Type{Vector{Tuple{Int64, Int64}}}, vector)
     return [Int.(tuple(edge...)) for edge in vector]
+end
+
+function Serde.SerJson.ser_value(::Type{<:AlgorithmConfig}, ::Val{:add_exinf_edges}, val_dict)
+    return Dict(string(k) => v for (k, v) in val_dict)
+end
+
+function Serde.deser(::Type{<:AlgorithmConfig}, ::Type{Dict{Tuple{Int, Int}, Int}}, val_dict)
+    return Dict(_parse_pair(k) => Int(v) for (k, v) in val_dict)
+end
+function Serde.deser(::Type{<:AlgorithmConfig}, ::Type{Dict{Int, Tuple{Int, Int}}}, val_dict)
+    return Dict(parse(Int, string(k)) => Int.(tuple(v...)) for (k, v) in val_dict)
+end
+
+function _parse_pair(k)
+    k1, k2 = split(strip(string(k), ['(', ')', ' ']), ",")
+    return (parse(Int, strip(k1)), parse(Int, strip(k2)))
 end

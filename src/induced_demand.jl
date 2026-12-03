@@ -3,7 +3,7 @@ function set_baseline_demand(trips::Dict{Int,Vector{Trip}}, g, alg_config)
     g = deepcopy(g)
     baseline_config = @set alg_config.buildup = true
     prepare_graph!(g, baseline_config)
-    sps = create_shortest_path_states(g, trips; aggregator=EverythingAggregator)
+    sps, _, _ = create_shortest_path_states(g, trips; aggregator=EverythingAggregator)
 
     trips_new = Dict{Int,Vector{Trip}}()
     for state in sps
@@ -23,23 +23,29 @@ Returns new trips based on `trips`, with the baseline demand set for the case of
 using the unprepared graph `g` and [`AlgorithmConfig`](@ref) `alg_config`. (Does nothing if `eltype(trips) == Trip`)
 """
 function set_baseline_demand(trips::Dict{Int,Vector{VariableTrip}}, g, alg_config)
-    g = deepcopy(g)
-    baseline_config = @set alg_config.buildup = true
-    prepare_graph!(g, baseline_config)
-    sps = create_shortest_path_states(g, trips; aggregator=EverythingAggregator)
+    baseline_graph = deepcopy(g)
+    baseline_trips = deepcopy(trips)
 
-    trips_new = Dict{Int,Vector{VariableTrip}}()
-    for state in sps
+    baseline_config = @set alg_config.buildup = true
+    prepare_graph!(baseline_graph, baseline_config)
+
+    states, od_mapping, _, _ = create_shortest_path_states(baseline_graph, baseline_trips; aggregator=EverythingAggregator)
+
+    for state in states
         for trip in state.trips
-            if !haskey(trips_new, trip.origin)
-                trips_new[trip.origin] = []
-            end
-            trip_new = @set trip.beta = alg_config.beta
-            trip_new = @set trip_new.p_bike_0 = exp(trip_new.beta * state.felt_length[trip_new.destination])
-            trip_new = @set trip_new.t_0 = state.felt_length[trip_new.destination]
-            trip_new = @set trip_new.d_0 = state.data_aggregator.real_distance.on_all[trip_new.destination]
-            push!(trips_new[trip_new.origin], trip_new)
+            trip.t_0 = state.felt_length[trip.destination]
         end
     end
-    return trips_new
+
+    # Compute baseline shares without forming raw exponentials.
+    set_trip_weight!(states, od_mapping)
+
+    for state in states
+        for trip in state.trips
+            trip.log_p_0 = trip.log_p_t
+            trip.log_p_0_norm = trip.log_p_t_norm
+        end
+    end
+
+    return baseline_trips
 end

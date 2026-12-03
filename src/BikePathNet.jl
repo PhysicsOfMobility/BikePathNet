@@ -27,11 +27,6 @@ using ProgressBars
 
 include("docstrings.jl")
 
-function __init__()
-    # TODO: maybe set up pycall here?
-end
-
-
 # setup abstract types as early as possible
 """
 Supertype for all minmode specifications.
@@ -73,8 +68,8 @@ export Graph, SegmentGraph, SpatialGraph
 include("graph_measures.jl")
 export bike_path_percentage, total_cost
 
-include("cyclist.jl")
-export Cyclist
+include("traveler.jl")
+export Traveler
 
 include("trip.jl")
 export Trip, VariableTrip, number_of_users, load_trips
@@ -96,13 +91,8 @@ include("penalties.jl")
 
 include("minmodes.jl")
 export PureCyclists, CyclistsLengthNormed
-export NormalizedTravelTimePenalty
-export TotalTravelTimeEstimation, TotalTravelTimeEstimationCapped, TotalTravelTimeEstimationPerLength, TotalTravelTimeEstimationCappedPerLength, TotalTravelTimeEstimationPerCost, TotalTravelTimeEstimationCappedPerCost, TotalTravelTimeEstimationUncapped
-export TravelTimeBenefits, TravelTimeBenefitsPerCost
-export TravelTimeBenefitsHealthBenefits, TravelTimeAndHealthBenefitsPerCost
+export TotalTravelTimeEstimation, TotalTravelTimeEstimationCapped, TotalTravelTimeEstimationPerLength, TotalTravelTimeEstimationCappedPerLength, TotalTravelTimeEstimationPerCost, TotalTravelTimeEstimationCappedPerCost
 export TotalDetour, TotalDetourPerLength, TotalDetourPerCost
-
-include("params_io.jl")
 
 include("shortest_paths.jl")
 export OnStreetAggregator, RealDistanceAggregator, EmptyDataAggregator

@@ -1,6 +1,6 @@
 # MARK: TotalRealDistance
 """
-Container for the total real distance travelled by all cyclists at a comparison state of the graph.
+Container for the total real distance travelled by all travelers at a comparison state of the graph.
 The distances are resolved by street type. (See [`real_distance_traveled_on`](@ref))
 """
 struct TotalRealDistance
@@ -38,30 +38,36 @@ struct ComparisonStateResult
     total_cost::Float64
     "percentage of bike paths in the graph (by length)"
     bike_path_percentage::Float64
-    "total real distance travelled by all cyclists, resolved by street type"
+    "total real distance travelled by all travelers, resolved by street type"
     total_real_distances_traveled::TotalRealDistance
-    "total felt distance travelled by all cyclists"
+    "total felt distance travelled by all travelers"
     total_felt_distance_traveled::Float64
-    "total utility for all cyclists"
+    "total utility for all travelers"
     total_utility::Float64
-    "number of cyclists which travelled on a street without a bike path anywhere on their trip"
+    "number of travelers which travelled on a street without a bike path anywhere on their trip"
     number_on_street::Float64
 
     "edges which had a bike path in the comparison state"
-    bike_paths::Vector{Tuple{Int,Int}}
+    bike_paths::Dict{Tuple{Int,Int},Int}
     "loads on the edges in the comparison state"
     edge_loads::Dict{Tuple{Int,Int},Float64}
 end
 
 
-######## serialise edge loads #######
+######## serialise ComparisonStateResult #######
+function Serde.SerJson.ser_value(::Type{ComparisonStateResult}, ::Val{:bike_paths}, v)
+    return Dict(string(k) => v for (k, v) in v)
+end
 function Serde.SerJson.ser_value(::Type{ComparisonStateResult}, ::Val{:edge_loads}, v)
-    return Dict(to_json(k) => v for (k, v) in v)
+    return Dict(string(k) => v for (k, v) in v)
 end
 
-###### deserialise edge loads #######
+###### deserialise ComparisonStateResult #######
+function Serde.deser(::Type{ComparisonStateResult}, ::Type{Dict{Tuple{Int,Int},Int}}, val_dict)
+    return Dict(_parse_pair(k) => Int(v) for (k, v) in val_dict)
+end
 function Serde.deser(::Type{ComparisonStateResult}, ::Type{Dict{Tuple{Int,Int},Float64}}, val_dict)
-    return Dict((parse_json(k)...,) => v for (k, v) in val_dict)
+    return Dict(_parse_pair(k) => v for (k, v) in val_dict)
 end
 
 
@@ -71,40 +77,41 @@ returning a [`ComparisonStateResult`](@ref).
 The optimal comparison state is characterised by the fact that all streets have bike paths
 and all penalties are set to the ideal values.
 """
-function calculate_optimal_comparison_state(g, trips, algo_config)
+function calculate_optimal_comparison_state(g, trips, algo_config, traveler_type_ids::Vector{Int}=[1])
     optimal_config = AlgorithmConfig(
         buildup=false,
         use_existing_infrastructure=false,
-        use_blocked_streets=false,
-        add_blocked_streets=[(-1,-1)],
-        use_bike_highways=false,
+        add_exinf_edges=Dict((-1, -1) => 0),
+        use_blocked_infrastructure=false,
+        add_blocked_edges=[(-1, -1)],
+        built_from_scratch=false,
         save_edge_loads=false,
-        undirected=false,
         minmode=PureCyclists(),
-        beta=algo_config.beta,
+        check_load=true,
+        reference_mode=algo_config.reference_mode,
     )
 
-    cyclists = unique([trip.cyclist for trip_vector in values(trips) for trip in trip_vector])
-    optimal_cyclists = Dict([
-        (c.id, Cyclist(
-            c.id,
-            c.speed,
-            Dict([(k, 1.0) for k in keys(c.car_penalty)]),
-            Dict([(k, 1.0) for k in keys(c.slope_penalty)]),
-            Dict([(k, 0.0) for k in keys(c.intersection_penalty)]),
-            Dict([(k, 0.0) for k in keys(c.edge_time_penalty)]),
-            Dict([(k, 0.0) for k in keys(c.turn_penalty)]),
-            Dict([(k, Dict([(1, 0.0)])) for k in keys(c.bikepath_end_penalty)]),
-            c.value_hb,
+    travelers = unique([trip.traveler for trip_vector in values(trips) for trip in trip_vector])
+    optimal_travelers = Dict([
+        (t.id, Traveler(
+            id=t.id,
+            mode=t.mode,
+            speed=t.speed,
+            car_traffic_impact=t.car_traffic_impact,
+            bike_infrastructure_impact=Dict([(k, minimum(values(t.bike_infrastructure_impact))) for k in keys(t.bike_infrastructure_impact)]),
+            speed_limit_impact=t.speed_limit_impact,
+            slope_penalty=t.slope_penalty,
+            intersection_penalty=t.intersection_penalty,
+            bike=t.bike,
         )
         )
-        for c in cyclists])
+        for t in travelers])
 
-    new_trips = Dict([(trip_origin, [@set trip.cyclist = optimal_cyclists[trip.cyclist.id] for trip in trip_vector]) for (trip_origin, trip_vector) in trips])
+    new_trips = Dict([(trip_origin, [@set trip.traveler = optimal_travelers[trip.traveler.id] for trip in trip_vector]) for (trip_origin, trip_vector) in trips])
 
     start_time = now()
     @info "Calculating optimal state."
-    results = calculate_comparison_state(g, new_trips, optimal_config, collect(keys(edges(g))))
+    results = calculate_comparison_state(g, new_trips, optimal_config, Dict(k => 2 for k in keys(edges(g))), traveler_type_ids)
     @info "Finished optimal state after $(canonicalize(round(now()-start_time, Dates.Second(1))))."
 
     return results
@@ -126,11 +133,11 @@ function calculate_optimal_comparison_state(experiment_file::String)
     end
 
     g = load_graph(graph_file(experiment_config), experiment_config.graph_type)
-    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) edges."
-    trips = load_trips(trips_file(experiment_config), experiment_config.cyclists, experiment_config.trip_type)
+    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) ($(count(!e.blocked for (_, e) in edges(g))) editable) edges."
+    trips = load_trips(trips_file(experiment_config), experiment_config.travelers, experiment_config.trip_type)
     @info "Loaded $(sum([length(trip_vector) for trip_vector in values(trips)])) unique trips ($(typeof(first(values(trips))[1]))) between $(length(unique([station for trip_vector in values(trips) for trip in trip_vector for station in [trip.origin, trip.destination]]))) stations."
 
-    result = calculate_optimal_comparison_state(g, trips, experiment_config.algorithm_config)
+    result = calculate_optimal_comparison_state(g, trips, experiment_config.algorithm_config, [t.id for t in experiment_config.travelers])
 
     save_comparison_state_result(output_file(experiment_config), result)
 
@@ -142,22 +149,23 @@ Given a graph `g`, `trips`, an `algo_config`, calculates the base comparison sta
 returning a [`ComparisonStateResult`](@ref).
 The base comparison state is characterised by the fact that no streets have bike paths.
 """
-function calculate_base_comparison_state(g, trips, algo_config)
+function calculate_base_comparison_state(g, trips, algo_config, traveler_type_ids::Vector{Int}=[1])
     base_config = AlgorithmConfig(
         buildup=false,
         use_existing_infrastructure=false,
-        use_blocked_streets=false,
-        add_blocked_streets=[(-1,-1)],
-        use_bike_highways=algo_config.use_bike_highways,
+        add_exinf_edges=Dict((-1, -1) => 0),
+        use_blocked_infrastructure=false,
+        add_blocked_edges=[(-1, -1)],
+        built_from_scratch=algo_config.built_from_scratch,
         save_edge_loads=false,
-        undirected=false,
         minmode=PureCyclists(),
-        beta=algo_config.beta,
+        check_load=true,
+        reference_mode=algo_config.reference_mode,
     )
 
     start_time = now()
     @info "Calculating base state."
-    results = calculate_comparison_state(g, trips, base_config, [])
+    results = calculate_comparison_state(g, trips, base_config, Dict(), traveler_type_ids)
     @info "Finished base state after $(canonicalize(round(now()-start_time, Dates.Second(1))))."
 
     return results
@@ -179,11 +187,11 @@ function calculate_base_comparison_state(experiment_file::String)
     end
 
     g = load_graph(graph_file(experiment_config), experiment_config.graph_type)
-    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) edges."
-    trips = load_trips(trips_file(experiment_config), experiment_config.cyclists, experiment_config.trip_type)
+    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) ($(count(!e.blocked for (_, e) in edges(g))) editable) edges."
+    trips = load_trips(trips_file(experiment_config), experiment_config.travelers, experiment_config.trip_type)
     @info "Loaded $(sum([length(trip_vector) for trip_vector in values(trips)])) unique trips ($(typeof(first(values(trips))[1]))) between $(length(unique([station for trip_vector in values(trips) for trip in trip_vector for station in [trip.origin, trip.destination]]))) stations."
 
-    result = calculate_base_comparison_state(g, trips, experiment_config.algorithm_config)
+    result = calculate_base_comparison_state(g, trips, experiment_config.algorithm_config, [t.id for t in experiment_config.travelers])
 
     save_comparison_state_result(output_file(experiment_config), result)
 
@@ -206,13 +214,13 @@ function calculate_comparison_state(experiment_file::String)
     end
 
     g = load_graph(graph_file(experiment_config), experiment_config.graph_type)
-    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) edges."
-    trips = load_trips(trips_file(experiment_config), experiment_config.cyclists, experiment_config.trip_type)
+    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) ($(count(!e.blocked for (_, e) in edges(g))) editable) edges."
+    trips = load_trips(trips_file(experiment_config), experiment_config.travelers, experiment_config.trip_type)
     @info "Loaded $(sum([length(trip_vector) for trip_vector in values(trips)])) unique trips ($(typeof(first(values(trips))[1]))) between $(length(unique([station for trip_vector in values(trips) for trip in trip_vector for station in [trip.origin, trip.destination]]))) stations."
 
     start_time = now()
     @info "Calculating comparison state."
-    result = calculate_comparison_state(g, trips, experiment_config.algorithm_config, bike_paths)
+    result = calculate_comparison_state(g, trips, experiment_config.algorithm_config, bike_paths, [t.id for t in experiment_config.travelers])
     @info "Finished comparison state after $(canonicalize(round(now()-start_time, Dates.Second(1))))."
 
     save_comparison_state_result(output_file(experiment_config), result)
@@ -225,37 +233,39 @@ Given a graph `g`, `trips`, an `algorithm_config` and a list of `bike_paths`,
 calculates the comparison state for this graph, returning a [`ComparisonStateResult`](@ref).
 This comparison state is used as a comparison point for the [`core_algorithm`](@ref).
 """
-function calculate_comparison_state(g, trips, algorithm_config, bike_paths)
-    # we do not care about save_edge_loads, undirected, minmode
+function calculate_comparison_state(g, trips, algorithm_config, bike_paths, traveler_type_ids::Vector{Int}=[1])
+    # we do not care about save_edge_loads, minmode
     # in the algorithm_config struct. (should we build a comparison_config struct?)
 
-    # TODO: just that no one expects different things when changing these fields of the config.
+    # just that no one expects different things when changing these fields of the config.
     @assert algorithm_config.buildup == false "buildup has to be false for the comparison state"
     @assert algorithm_config.save_edge_loads == false "save_edge_loads should be false for the comparison state"
-    @assert algorithm_config.undirected == false "undirected should be false for the comparison state"
     @assert algorithm_config.minmode == PureCyclists() "minmode should be PureCyclists for the comparison state"
 
     trips = set_baseline_demand(trips, g, algorithm_config)
 
     prepare_graph!(g, algorithm_config)
     for (k, e) in edges(g)
-        if algorithm_config.use_existing_infrastructure && e.ex_inf && !(k in bike_paths)
-            push!(bike_paths, k)
+        if algorithm_config.use_existing_infrastructure && e.ex_inf && !(k in keys(bike_paths))
+            bike_paths[k] = e.ex_inf_quality
         end
-        if !(k in bike_paths) && !e.blocked  # blocked state gets set in prepare_graph! depending on the config
-            edit_edge!(e)
+        if !e.blocked  # blocked state gets set in prepare_graph! depending on the config
+            while e.bike_path_quality > get(bike_paths, k, 0)
+                edit_edge!(e)
+            end
         end
     end
 
-    shortest_path_states = create_shortest_path_states(g, trips)
+    shortest_path_states, trips_od_state_mapping, _ = create_shortest_path_states(g, trips)
+    set_trip_weight!(shortest_path_states, trips_od_state_mapping)
     path_edge_loads = init_minmode_state(algorithm_config, shortest_path_states, g)
 
     # reuse core result and aggregation thereof
-    core_result = CoreAlgorithmResult(1)
+    core_result = CoreAlgorithmResult(1, init_gains(g), TravelerTypeSplit(traveler_type_ids, 1), TravelerTypeSplit(traveler_type_ids, 1))
 
     core_result.total_cost[1] = total_cost(g, bike_paths, algorithm_config.use_existing_infrastructure)
 
-    aggregate_result!(core_result, g, shortest_path_states, 1)
+    aggregate_result!(core_result, g, shortest_path_states, 1, trips_od_state_mapping)
 
     edge_loads = Dict(k => path_edge_loads.aggregated_loads[k...] for k in keys(edges(g)))
 
@@ -292,15 +302,6 @@ Load a [`ComparisonStateResult`](@ref) from a `json` file stored at `file`.
 """
 function load_comparison_state_result(file)
     deser_json(ComparisonStateResult, read(file))
-end
-
-"""
-Get the `used_primary_secondary_edges` from the a [`CoreAlgorithmResult`](@ref)
-stored in `file`.
-"""
-function get_ps_bp_from_algorithm_results(file)
-    data = deser_json(CoreAlgorithmResult, read(file))
-    return data.used_primary_secondary_edges
 end
 
 """

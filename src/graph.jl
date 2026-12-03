@@ -2,13 +2,11 @@
 Node of a [`Graph`](@ref), [`SegmentGraph`](@ref) or [`SpatialGraph`](@ref)
 which represents an intersection in the street network.
 """
-struct Node
+@kwdef struct Node
     "unique id of the node"
     id::Int
-    "size of the intersection"
-    size::Symbol
-    "`true` if the node is part of a bike highway, `false` otherwise"
-    bike_highway::Bool
+    "size/quality of the intersection"
+    size::Int
 end
 
 """
@@ -26,22 +24,24 @@ which represents a directed street in the street network.
     street_type::Symbol
     "slope of the street in percent (rise over run)"
     slope::Float64
-    "size of penalty when turning from this edge onto another edge, indexed by destination node id of the edge we turn on"
-    turn_badness::Dict{Int,Symbol}
-    "size of penalty for travelling along this edge"
-    time_penalty::Symbol
+    "amount of car traffic along the edge"
+    car_traffic::Symbol
     "`true` if there is existing bike infrastructure on this edge, `false` otherwise"
     ex_inf::Bool
+    "quality of the existing bike infrastructure on this edge"
+    ex_inf_quality::Int
     "`true` if no infrastructure can be built on this edge, `false` otherwise"
     blocked::Bool
     "`true` if there exists a bike path along this edge, `false` otherwise"
     bike_path::Bool
-    "`true` if the edge is part of a bike highway, `false` otherwise"
-    bike_highway::Bool
-    "`true` if the edge is a ramp leading on or of a bike highway, `false` otherwise"
-    ramp::Bool
-    "cost of build a bike path along this edge"
-    cost::Float64
+    "quality of bike infrastructure on this edge"
+    bike_path_quality::Int
+    "`true` if the edge is built from scratch, `false` otherwise"
+    built_from_scratch::Bool
+    "speed limit along the edge in km/h"
+    speed_limit::Int
+    "cost of building different levels of bike infrastructure along this edge, indexd bx quality level + 1"
+    cost::NTuple{3,Float64}
     "id of the segment the edge belongs to (only used with the [`SegmentGraph`](@ref))"
     seg_id::Int
     "`true` if this edge has already been considered for a bike path addition/removal, `false` otherwise"
@@ -54,8 +54,8 @@ Connected run of edges which are supposed to be built together.
 struct Segment
     "unique id of the segment"
     id::Int
-    "cost of building this segment"
-    cost::Float64
+    "cost of building different quality levels of this segment"
+    cost::NTuple{3,Float64}
     "physical length of the segment in meters"
     length::Float64
     "edges which are part of the segment"

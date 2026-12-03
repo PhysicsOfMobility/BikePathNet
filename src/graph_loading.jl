@@ -65,7 +65,6 @@ function parse_graph!(reader, keys, graphtype)
         end
     end
     fix_edge_geometry_order!(g)
-    fix_bike_highway_flags!(g)
 
     return g
 end
@@ -96,23 +95,6 @@ end
 
 _distance_node_edge(n, e) = sqrt((n.lon - e[1])^2 + (n.lat - e[2])^2)
 
-"""
-Correctly sets the `bike_highway` flag of each node according to the connected edges.
-(If the edge is a bike highway and not a ramp, the flag is set on the source and destination.)
-"""
-fix_bike_highway_flags!(g::SpatialGraph) = fix_bike_highway_flags!(g.graph)
-fix_bike_highway_flags!(g::SegmentGraph) = fix_bike_highway_flags!(g.graph)
-function fix_bike_highway_flags!(g::Graph)
-    for (k, e) in g.edges
-        if e.bike_highway && !e.ramp
-            source_node = g.nodes[e.source]
-            destination_node = g.nodes[e.destination]
-            g.nodes[e.source] = @set source_node.bike_highway = true
-            g.nodes[e.destination] = @set destination_node.bike_highway = true
-        end
-    end
-end
-
 
 """
 parsers the `reader` into a [`Node`](@ref) and some spatial information.
@@ -123,11 +105,12 @@ function parse_node!(reader, keys)
 
     node_dict = parse_data_dict!(reader, keys)
 
+    intersection_dict = Dict(:large => 0, :medium => 1, :small => 2)
     intersection_size = Symbol(get(node_dict, "intersection_size", "small"))
+    intersection_size = intersection_dict[intersection_size]
     node = Node(
-        id,
-        intersection_size,
-        false  # This is set in fix_bike_highway_flags! after we know all adjacent edges
+        id=id,
+        size=intersection_size,
     )
     geom = (
         lon=parse(Float64, node_dict["x"]),
@@ -151,12 +134,13 @@ function parse_edge!(reader, keys)
     # read values needed multiple times
     street_length = parse(Float64, edge_dict["length"])
     street_type = Symbol(edge_dict["highway"])
-    slope = parse(Float64, get(edge_dict, "grade", 0.0))
-    if haskey(edge_dict, "turn_penalty")
-        parsed_turn_badness = parse_turn_badness(edge_dict["turn_penalty"])
+    slope = parse(Float64, get(edge_dict, "grade", "0.0"))
+    if haskey(edge_dict, "transfer_time")
+        parsed_transfer_time = parse_transfer_time(edge_dict["transfer_time"])
     else
-        parsed_turn_badness = Dict(-1 => "small")
+        parsed_transfer_time = Dict(-1 => 0.0)
     end
+    cost = parse_cost(get(edge_dict, "cost", "(0.0, 0.0, 0.0)"))
 
     # create with default values where needed.
     edge = Edge(
@@ -165,14 +149,15 @@ function parse_edge!(reader, keys)
         length=street_length,
         street_type=street_type,
         slope=slope,
-        turn_badness=parsed_turn_badness,
-        time_penalty=Symbol(get(edge_dict, "time_penalty", "small")),
+        car_traffic=Symbol(get(edge_dict, "car_traffic", "none")),
         ex_inf=parsebool(edge_dict["ex_inf"]),
+        ex_inf_quality=parse(Int, get(edge_dict, "bike_infrastructure", "0")),
         blocked=parsebool(get(edge_dict, "blocked", "false")),
         bike_path=true,  # This is set to the correct value when preparing for algorithm with config
-        bike_highway=parsebool(get(edge_dict, "bike_highway", "false")),
-        ramp=parsebool(get(edge_dict, "ramp", "false")),
-        cost=parse(Float64, get(edge_dict, "cost", 0.0)),
+        bike_path_quality=2,
+        built_from_scratch=parsebool(get(edge_dict, "from_scratch", "false")),
+        speed_limit=parse(Int, get(edge_dict, "maxspeed", "50")),
+        cost=cost,
         seg_id=parse(Int, get(edge_dict, "seg_id", "0")),
         edited=false,  # This is set to the correct value when preparing for algoritm with config
     )
@@ -247,11 +232,22 @@ function unsafe_add_edge!(g::SpatialGraph, edge::Edge, geom)
     g.edge_geometry[(edge.source, edge.destination)] = geom
 end
 
-
-function parse_turn_badness(tp_string)
-    valid_json = replace(replace(tp_string, r"(\d+)" => s"\"\1\""), r"'" => s"\"")
+function parse_transfer_time(tt_string)
+    valid_json = replace(tt_string, r"(?<!\.)\b\d+\b(?!\.)" => m -> "\"$(m)\"")
     tp_dict = JSON.parse(valid_json)
-    return Dict(parse(Int, key) => Symbol(value) for (key, value) in tp_dict)
+    return Dict(parse(Int, key) => value for (key, value) in tp_dict)
+end
+
+function parse_cost(cost_string)
+    cost_string = strip(cost_string)
+    if startswith(cost_string, "(") && endswith(cost_string, ")")
+        inner = cost_string[2:end-1]
+        parts = strip.(split(inner, ","; keepempty=false))
+        return Tuple(parse.(Float64, parts))
+    else
+        cost = parse(Float64, cost_string)
+        return (cost, cost, cost)
+    end
 end
 
 parsebool(string) = parse(Bool, lowercase(string))

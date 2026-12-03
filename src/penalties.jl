@@ -1,92 +1,81 @@
 """
-Multiplicative penalty for the slope of the street.
+Utility penalty for the slope of the street.
 """
-function slope_penalty(edge, cyclist)
+function slope_penalty(edge, traveler)
     if edge.slope < 0.0
-        return minimum(v for (k, v) in cyclist.slope_penalty if edge.slope <= k && k < 0.0; init=1.0)
+        return minimum(v for (k, v) in traveler.slope_penalty if edge.slope <= k && k < 0.0; init=0.0)
     else
-        return minimum(v for (k, v) in cyclist.slope_penalty if edge.slope >= k && k >= 0; init=1.0)
+        return minimum(v for (k, v) in traveler.slope_penalty if edge.slope >= k && k >= 0; init=0.0)
     end
 end
 
 """
-Multiplicative penalty for using unprotected streets. Uses the `street_type` of [`Edge`](@ref).
+Utility impact depending on the bike infrastructure quality. Uses the `bike_path_quality` of [`Edge`](@ref).
 """
-function car_penalty(edge, cyclist; check_bp=false)
+function bike_infrastructure_impact(edge, traveler; check_bp=false)
     if check_bp && edge.bike_path
-        return 1.0
+        return traveler.bike_infrastructure_impact[edge.bike_path_quality]
     else
-        if edge.ex_inf
-            return 1.0
+        if edge.ex_inf && edge.bike_path
+            return traveler.bike_infrastructure_impact[edge.ex_inf_quality]
         else
-            return cyclist.car_penalty[edge.street_type]
+            return 0.0
         end
     end
 end
 
 """
-Additive penalty for the size of intersections. Uses the `size` of [`Node`](@ref).
+Utility impact of the bike infrastructure if the current quality level would be reduced by one. Uses the `bike_path_quality` of [`Edge`](@ref).
 """
-function intersection_penalty(vertex, cyclist)
-    return cyclist.intersection_penalty[vertex.size]
-end
-
-"""
-Additive penalty for the time it takes to traverse a street. Uses the `time_penalty` of [`Edge`](@ref).
-"""
-function edge_time_penalty(edge, cyclist)
-    return cyclist.edge_time_penalty[edge.time_penalty]
-end
-
-"""
-Additive penalty for turning from one edge to another. Uses the `turn_badness` of the [`Edge`](@ref) we turn on.
-"""
-function turn_penalty(edge, cyclist, from)
-    if haskey(edge.turn_badness, from)
-        return cyclist.turn_penalty[edge.turn_badness[from]]
+function bike_infrastructure_change(edge, traveler)
+    if edge.bike_path_quality > edge.ex_inf_quality
+        return traveler.bike_infrastructure_impact[edge.bike_path_quality-1]
     else
-        0.0
+        return traveler.bike_infrastructure_impact[edge.ex_inf_quality]
     end
 end
 
 """
-Additive penalty for cycling of a bike path, onto a unprotected street.
-Uses the `street_type` of the [`Edge`](@ref) we turn on, as well as the number of times the cyclist left a bike lane already.
+Utility penalty for the ammount of car traffic on the streets. Uses the `car_traffic` of [`Edge`](@ref).
 """
-function bike_path_end_penalty(edge, cyclist, on_bike_path, bike_path_ends)
-    if !edge.bike_path && on_bike_path
-        penalty_dict = cyclist.bikepath_end_penalty[edge.street_type]
-        final_key = min(bike_path_ends, length(penalty_dict))
-        return get(penalty_dict, final_key, 0.0)
-    else
-        return 0.0
-    end
+function car_traffic_impact(edge, traveler)
+    return traveler.car_traffic_impact[edge.car_traffic]
+end
+
+"""
+Utility penalty for the speed limit for cars on the streets. Uses the `speed_limit` of [`Edge`](@ref).
+"""
+function speed_limit_impact(edge, traveler)
+    return minimum(v for (k, v) in traveler.speed_limit_impact if k >= edge.speed_limit; init=0.0)
+end
+
+"""
+Additive time penalty for the size of intersections. Uses the `size` of [`Node`](@ref).
+"""
+function intersection_impact(node, traveler)
+    return traveler.intersection_penalty[node.size]
 end
 
 # simpler access to the penalties
 """
 Returns a named tuple containing all the additive time penalties.
 """
-function time_penalties(current_edge, current_node, cyclist; predecessor=-1, on_bike_path=false, bike_path_ends=0)
-    ip = intersection_penalty(current_node, cyclist)
-    tp = turn_penalty(current_edge, cyclist, predecessor)
-    bpep = bike_path_end_penalty(current_edge, cyclist, on_bike_path, bike_path_ends)
-    etp = edge_time_penalty(current_edge, cyclist)
-    return (intersection=ip, turn=tp, bike_path_end=bpep, edge_time=etp)
+function time_penalties(node, traveler)
+    return intersection_impact(node, traveler)
 end
 
 """
 Returns the product of all multiplicative time penalties.
 """
-function speed_penalty(current_edge, cyclist)
-    slope_p = slope_penalty(current_edge, cyclist)
-    car_p = car_penalty(current_edge, cyclist; check_bp=true)
-    return slope_p * car_p
+function length_penalty(current_edge, traveler)
+    slope_p = slope_penalty(current_edge, traveler)
+    infra_p = bike_infrastructure_impact(current_edge, traveler; check_bp=true)
+    return 1 + slope_p + infra_p
 end
 
 """
-Returns the felt length of an `edge` for a given `cyclist` with `speed_penalty` and aggregated `time_penalty`.
+Returns the felt length of an `edge` for a given `traveler` with `utility_factor` and aggregated `time_penalty`.
 """
-function felt_edge_length(edge, speed_penalty, time_penalty, cyclist)
-    return (weight(edge) / (speed_penalty * cyclist.speed)) + time_penalty
+function felt_edge_length(edge, utility_factor, time_penalty, traveler)
+    return ((weight(edge) * utility_factor) / traveler.speed) + time_penalty
 end

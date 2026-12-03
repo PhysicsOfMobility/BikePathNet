@@ -141,54 +141,74 @@ _edge_load(e, minstate::PureCyclistsState) = minstate.aggregated_loads[e.source,
 _edge_load(e, seg, minstate::PureCyclistsState) = _edge_load(e, minstate)
 _edge_load(e, minstate::CyclistsLengthNormedState) = minstate.aggregated_loads[e.source, e.destination] / e.length
 _edge_load(e, seg, minstate::CyclistsLengthNormedState) = _edge_load(e, minstate) / seg.length
-_edge_load(e, minstate::NormalizedTravelTimePenaltyState) = minstate.aggregated_loads[e.source, e.destination] / e.length
-_edge_load(e, seg, minstate::NormalizedTravelTimePenaltyState) = minstate.aggregated_loads[e.source, e.destination] / seg.length
-_edge_load(e, minstate::TotalTravelTimeEstimationUncappedState) = minstate.aggregated_loads[e.source, e.destination]
-_edge_load(e, seg, minstate::TotalTravelTimeEstimationUncappedState) = _edge_load(e, minstate)
 _edge_load(e, minstate::TotalTravelTimeEstimationState) = minstate.aggregated_loads[e.source, e.destination]
 _edge_load(e, seg, minstate::TotalTravelTimeEstimationState) = _edge_load(e, minstate)
 _edge_load(e, minstate::TotalTravelTimeEstimationPerLengthState) = minstate.aggregated_loads[e.source, e.destination] / e.length
 _edge_load(e, seg, minstate::TotalTravelTimeEstimationPerLengthState) = _edge_load(e, minstate) / seg.length
-_edge_load(e, minstate::TotalTravelTimeEstimationPerCostState) = minstate.aggregated_loads[e.source, e.destination]  / e.cost
-_edge_load(e, seg, minstate::TotalTravelTimeEstimationPerCostState) = _edge_load(e, minstate)  / seg.cost
+_edge_load(e, minstate::TotalTravelTimeEstimationPerCostState) = minstate.aggregated_loads[e.source, e.destination]  / e.cost[e.bike_path_quality+1]
+_edge_load(e, seg, minstate::TotalTravelTimeEstimationPerCostState) = _edge_load(e, minstate)  / seg.cost[e.bike_path_quality+1]
 _edge_load(e, minstate::TotalTravelTimeEstimationCappedState) = minstate.aggregated_loads[e.source, e.destination]
 _edge_load(e, seg, minstate::TotalTravelTimeEstimationCappedState) = _edge_load(e, minstate)
 _edge_load(e, minstate::TotalTravelTimeEstimationCappedPerLengthState) = minstate.aggregated_loads[e.source, e.destination] / e.length
 _edge_load(e, seg, minstate::TotalTravelTimeEstimationCappedPerLengthState) = _edge_load(e, minstate) / seg.length
-_edge_load(e, minstate::TotalTravelTimeEstimationCappedPerCostState) = minstate.aggregated_loads[e.source, e.destination]  / e.cost
-_edge_load(e, seg, minstate::TotalTravelTimeEstimationCappedPerCostState) = _edge_load(e, minstate)  / seg.cost
-_edge_load(e, minstate::TravelTimeBenefitsState) = minstate.aggregated_loads[e.source, e.destination]
-_edge_load(e, seg, minstate::TravelTimeBenefitsState) = _edge_load(e, minstate)
-_edge_load(e, minstate::TravelTimeBenefitsPerCostState) = minstate.aggregated_loads[e.source, e.destination] / e.cost
-_edge_load(e, seg, minstate::TravelTimeBenefitsPerCostState) = minstate.aggregated_loads[e.source, e.destination] / seg.cost
-_edge_load(e, minstate::TravelTimeBenefitsHealthBenefitsState) = minstate.aggregated_loads[e.source, e.destination]
-_edge_load(e, seg, minstate::TravelTimeBenefitsHealthBenefitsState) = _edge_load(e, minstate)
-_edge_load(e, minstate::TravelTimeAndHealthBenefitsPerCostState) = minstate.aggregated_loads[e.source, e.destination] / e.cost
-_edge_load(e, seg, minstate::TravelTimeAndHealthBenefitsPerCostState) = minstate.aggregated_loads[e.source, e.destination] / seg.cost
+_edge_load(e, minstate::TotalTravelTimeEstimationCappedPerCostState) = minstate.aggregated_loads[e.source, e.destination]  / e.cost[e.bike_path_quality+1]
+_edge_load(e, seg, minstate::TotalTravelTimeEstimationCappedPerCostState) = _edge_load(e, minstate)  / seg.cost[e.bike_path_quality+1]
 
 _edge_load(e, minstate::TotalDetourState) = minstate.aggregated_detours[e.source, e.destination]
 _edge_load(e, seg, minstate::TotalDetourState) = minstate.aggregated_detours[e.source, e.destination]
 _edge_load(e, minstate::TotalDetourPerLengthState) = minstate.aggregated_detours[e.source, e.destination] / e.length
 _edge_load(e, seg, minstate::TotalDetourPerLengthState) = minstate.aggregated_detours[e.source, e.destination] / seg.length
-_edge_load(e, minstate::TotalDetourPerCostState) = minstate.aggregated_detours[e.source, e.destination] / e.cost
-_edge_load(e, seg, minstate::TotalDetourPerCostState) = minstate.aggregated_detours[e.source, e.destination] / seg.cost
+_edge_load(e, minstate::TotalDetourPerCostState) = minstate.aggregated_detours[e.source, e.destination] / e.cost[e.bike_path_quality+1]
+_edge_load(e, seg, minstate::TotalDetourPerCostState) = minstate.aggregated_detours[e.source, e.destination] / seg.cost[e.bike_path_quality+1]
 
 _edge_load(e, minstate::FixedOrderMinmodeState) = minstate.aggregated_loads[e.source, e.destination]
 _edge_load(e, seg, minstate::FixedOrderMinmodeState) = _edge_load(e, minstate)
 
 """
-Edits the [`Edge`](@ref) in `e` by flipping the `bike_path` and setting `edited` to `true`.
+Edits the [`Edge`](@ref) in `e` by decreasing/increasing the `bike_path_quality` and when reaching the max/min value setting `edited` to `true`.
 """
-function edit_edge!(e)
-    e.edited = true
-    e.bike_path = !e.bike_path
+function edit_edge!(e; buildup=false)
+    if !buildup
+        if e.bike_path_quality > e.ex_inf_quality
+            e.bike_path_quality -= 1
+            if e.bike_path_quality == 0
+                e.edited = true
+                e.bike_path = false
+            end
+        end
+    else
+        if e.bike_path_quality < 2
+            e.bike_path_quality += 1
+            if e.bike_path_quality > 0
+                e.bike_path = true
+            end
+            if e.bike_path_quality >= 2
+                e.edited = true
+            end
+        end
+    end
 end
 
 """
-Un-Edits the [`Edge`](@ref) in `e` by flipping the `bike_path` and setting `edited` to `false`.
+Un-Edits the [`Edge`](@ref) in `e` by increasing/decreasing the `bike_path_quality`.
 Used to reset an edit when calculating the [`TotalDetour`](@ref) minmode.
 """
-function edit_edge_back!(e)
-    e.edited = false
-    e.bike_path = !e.bike_path
+function edit_edge_back!(e; buildup=false)
+    if !buildup
+        if e.bike_path_quality <= e.ex_inf_quality && e.bike_path_quality < 2
+            e.bike_path_quality += 1
+            e.edited = false
+            e.bike_path = true
+        elseif e.bike_path_quality == 1
+            e.bike_path_quality += 1
+        end
+    else
+        if e.bike_path_quality == 2
+            e.bike_path_quality -= 1
+            e.edited = false
+        elseif e.bike_path_quality == 1
+            e.bike_path_quality -= 1
+            e.bike_path = false
+        end
+    end
 end

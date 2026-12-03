@@ -2,14 +2,14 @@
 Full description of an experiment.
 """
 @kwdef struct Experiment
-    "name of experiment for logging"
+    "name of experiment for logging (TODO??)"
     save::String
     "name of the city"
     city_name::String
     "configuration for the algorithm"
     algorithm_config::AlgorithmConfig
-    "cyclists to be used in the experiment"
-    cyclists::Vector{Cyclist}
+    "travelers to be used in the experiment"
+    travelers::Vector{Traveler}
     "type of the trips"
     trip_type::DataType
     "type of the graph"
@@ -86,4 +86,4 @@ function load_graph(experiment::Experiment)
 end
 
 "Load the trips from an [`Experiment`](@ref), using the specified trip type."
-load_trips(experiment::Experiment) = load_trips(trips_file(experiment), experiment.cyclists, experiment.trip_type)
+load_trips(experiment::Experiment) = load_trips(trips_file(experiment), experiment.travelers, experiment.trip_type)
