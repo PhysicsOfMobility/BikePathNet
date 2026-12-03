@@ -4,20 +4,16 @@ functionality.
 """
 
 import json
-
 import networkx as nx
 import numpy as np
 import osmnx as ox
 import pyproj
-import shapely
 import shapely.ops as ops
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
-
 from ast import literal_eval
 from collections.abc import Iterable, Sequence
 from functools import partial
-from mpl_toolkits.mplot3d.art3d import Line3DCollection
 from math import ceil, floor, log10
 from matplotlib.axes._axes import Axes
 from matplotlib.colors import ListedColormap, to_rgba
@@ -25,7 +21,6 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import AutoMinorLocator
 from matplotlib_scalebar.scalebar import ScaleBar
 from osmnx.plot import _config_ax, _save_and_show
-from os.path import join
 from pathlib import Path
 from .data_helper import get_street_type
 
@@ -1125,87 +1120,4 @@ def plot_graph(
         filepath=filepath,
         dpi=dpi,
     )
-    return fig, ax
-
-
-def draw_nodes(g, nodes, ax, *args, **kwargs):
-    node_positions = {n: (d["x"], d["y"], d["level"]) for n, d in g.nodes(data=True)}
-    x, y, z = zip(*[node_positions[node] for node in nodes])
-    ax.scatter(x, y, z, *args, **kwargs)
-    return ax
-
-
-def draw_edges(g, edges, ax, *args, **kwargs):
-    node_positions = {n: (d["x"], d["y"], d["level"]) for n, d in g.nodes(data=True)}
-    segments = [(node_positions[source], node_positions[target]) for source, target in edges]
-    line_collection = Line3DCollection(segments, *args, **kwargs)
-    ax.add_collection3d(line_collection)
-    return ax
-
-
-def draw_layer_edges(g, layer, ax, *args, **kwargs):
-    h = g.subgraph([n for n, d in g.nodes(data=True) if d["level"] == layer])
-    draw_edges(h, h.edges(), ax, *args, **kwargs)
-    return ax
-
-
-def draw_ramp_edges(g, layer, ax, *args, **kwargs):
-    h = g.subgraph([n for n, d in g.nodes(data=True) if d["level"] == layer])
-    draw_edges(g, [(n, d["rampnode"]) for n, d in h.nodes(data=True)], ax, *args, **kwargs)
-    return ax
-
-
-def get_extent(g, pad=0.1):
-    node_positions = {n: (d["x"], d["y"], d["level"]) for n, d in g.nodes(data=True)}
-    xyz = np.array(list(node_positions.values()))
-    xmin, ymin, _ = np.min(xyz, axis=0)
-    xmax, ymax, _ = np.max(xyz, axis=0)
-    dx = xmax - xmin
-    dy = ymax - ymin
-    return (xmin - pad * dx, xmax + pad * dx), \
-        (ymin - pad * dy, ymax + pad * dy)
-
-
-def draw_plane(g, z, ax, xmin=None, xmax=None, ymin=None, ymax=None, *args, **kwargs):
-    if xmin is None or xmax is None or ymin is None or ymax is None:
-        (xmin, xmax), (ymin, ymax) = get_extent(g, pad=0.1)
-    u = np.linspace(xmin, xmax, 10)
-    v = np.linspace(ymin, ymax, 10)
-    U, V = np.meshgrid(u, v)
-    W = z * np.ones_like(U)
-    ax.plot_surface(U, V, W, *args, **kwargs)
-
-
-def draw_ml_nw(g, save=None, save_folder=None, max_layers=None, title="", params=None, paths=None,
-               xmin=None, xmax=None, ymin=None, ymax=None, layer_colors=None):
-    if save is not None and save_folder is None:
-        save_folder = join(paths["plot_folder"], "results", save, "evo")
-        Path(save_folder).mkdir(parents=True, exist_ok=True)
-    if max_layers is None:
-        max_layers = len(set([d for n, d in g.nodes(data="level")]))
-    if layer_colors is None:
-        cmap = plt.cm.get_cmap("viridis")
-        layer_colors = [cmap(i) for i in np.linspace(0, 1, num=max_layers)]
-
-    fig = plt.figure(dpi=params["dpi"], figsize=params["figs_snetwork"])
-    ax = fig.add_subplot(111, projection='3d')
-
-    for z in range(max_layers):
-        draw_plane(g, z, ax, xmin, xmax, ymin, ymax, color=layer_colors[z], alpha=0.05, zorder=1)
-
-    for z in range(max_layers):
-        if len([n for n, l in g.nodes(data="level") if l == z]) > 0:
-            draw_layer_edges(g, z, ax, color=layer_colors[z], alpha=0.3, linestyle='-', zorder=2)
-
-    ax.set_axis_off()
-    if title is not None:
-        ax.set_title(title, fontsize=params["fs_title"])
-
-    if save is not None:
-        if len(title) > 0:
-            fig_path = join(save_folder, f'{save}_multi_layer_{title.replace(".", "_")}.{params["plot_format"]}')
-        else:
-            fig_path = join(save_folder, f'{save}_multi_layer.{params["plot_format"]}')
-        fig.savefig(fig_path, bbox_inches="tight")
-        plt.close(fig)
     return fig, ax

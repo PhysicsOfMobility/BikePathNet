@@ -716,6 +716,7 @@ def plot_used_nodes(
     trip_nbrs: dict,
     stations: list,
     plot_folder: str,
+    save_fig: bool = True,
     params: dict | None = None,
 ):
     """Plots usage of nodes in graph G.
@@ -734,6 +735,8 @@ def plot_used_nodes(
         Nodes used as stations, should be structured as returned from load_trips().
     plot_folder : str
         Path of the folder to save the plots.
+    save : bool
+        Save the figure to the plot folder or not. (Default value = True)
     params : dict | None
         Params for plots etc., check 'setup_params.py' in the 'scripts' folder.
         (Default value = None)
@@ -845,10 +848,11 @@ def plot_used_nodes(
     if params["titles"]:
         fig2.suptitle(f"{city.capitalize()}", fontsize=params["fs_title"])
 
-    fig2.savefig(
-        join(plot_folder, f'{save}_stations_used.{params["plot_format"]}'),
-        bbox_inches="tight",
-    )
+    if save:
+        fig2.savefig(
+            join(plot_folder, f'{save}_stations_used.{params["plot_format"]}'),
+            bbox_inches="tight",
+        )
 
     plt.close("all")
 
@@ -2214,13 +2218,10 @@ def plot_city(
     )
 
     data_algo = {}
-    cs_bike_paths = []
     for m in modes:
         data_algo[m] = load_algorithm_results(
             join(output_folder, f"{save}_data_{m[0]:d}{m[1]}{m[2]:d}.json")
         )
-        if len(cs_bike_paths) < len(data_algo[m]["used_primary_secondary_edges"]):
-            cs_bike_paths = data_algo[m]["used_primary_secondary_edges"]
 
     data_base = load_comparison_state_results(
         join(output_folder, f"{save}_data_comparison_state_base.json")
@@ -2670,279 +2671,3 @@ def plot_city_comparison(
         bbox_inches="tight",
     )
     plt.close()
-
-
-def plot_artificial_network(nw_name, save, mode=None, params=None, paths=None):
-    if mode is None:
-        mode = (False, 1, False)
-    if paths is None:
-        paths = create_default_paths()
-    if params is None:
-        params = create_default_params()
-
-    mode_str = f"{mode[0]:d}{mode[1]}{mode[2]:d}"
-
-    # Define city specific folders
-    comp_folder = paths["comp_folder"]
-    plot_folder = join(paths["plot_folder"], "results", save)
-    input_folder = join(paths["input_folder"], save)
-    output_folder = join(paths["output_folder"], save)
-
-    data_base = load_comparison_state_results(join(output_folder, f"{save}_data_comparison_state_base.json"))
-    data_opt = load_comparison_state_results(join(output_folder, f"{save}_data_comparison_state_opt.json"))
-
-    # Create non-existing folders
-    Path(comp_folder).mkdir(parents=True, exist_ok=True)
-    Path(plot_folder).mkdir(parents=True, exist_ok=True)
-
-    data_comp = dict()
-
-    plt.rcdefaults()
-    plt.rcParams["font.family"] = "sans-serif"
-    #plt.rcParams["font.sans-serif"] = ["Arial"]
-
-    trip_nbrs = load_demand(join(input_folder, f"{save}_demand.json"))
-
-    trips = sum([sum(trip.values()) for trip in trip_nbrs.values()])
-    data_comp["total trips"] = trips
-    data_comp["total trips (incl round trips)"] = trips
-    utrips = len(trip_nbrs.keys())
-    data_comp["unique trips"] = utrips
-
-    stations = [
-        station
-        for trip_id, nbr_of_trips in trip_nbrs.items()
-        for station in trip_id
-    ]
-    stations = list(set(stations))
-    data_comp["nbr of stations"] = len(stations)
-    data_comp["stations"] = stations
-
-    G = ox.load_graphml(
-        filepath=join(input_folder, f"{save}.graphml"),
-        node_dtypes={"street_count": float},
-    )
-
-    data_comp["nodes"] = len(G.nodes)
-    data_comp["edges"] = len(G.edges)
-
-    sn_ratio = len(stations) / len(G.nodes())
-    data_comp["ratio stations nodes"] = sn_ratio
-
-    """plot_used_nodes(
-        city=nw_name,
-        save=save,
-        G=G,
-        trip_nbrs=trip_nbrs,
-        stations=stations,
-        plot_folder=plot_folder,
-        params=params,
-    )"""
-
-    algo_data = load_algorithm_results(join(output_folder, f"{save}_data_{mode_str}.json"))
-
-    if params["cut"]:
-        end_plot = algo_data["cut"]
-    else:
-        end_plot = len(algo_data["bike_path_percentage"])-1
-    print(f"{nw_name}: mode {mode_str}: cut after {end_plot}")
-
-    data_comp["algorithm"] = dict()
-    grp_algo = data_comp["algorithm"]
-    grp_algo[mode_str] = dict()
-    sbgrp_algo = grp_algo[mode_str]
-
-    buildup = mode[0]
-    minmode = mode[1]
-    ex_inf = mode[2]
-
-    total_real_distance_traveled_base = data_base["total_real_distances_traveled"]
-    total_felt_distance_traveled_base = data_base["total_felt_distance_traveled"]
-
-    total_real_distance_traveled_opt = data_opt["total_real_distances_traveled"]
-    total_felt_distance_traveled_opt = data_opt["total_felt_distance_traveled"]
-
-    edited_edges = [(e[0], e[1], 0) for e in list(reversed(algo_data["edited_edges"]))]
-
-    bike_path_perc = algo_data["bike_path_percentage"]
-    cost = algo_data["total_cost"]
-    total_real_distance_traveled = algo_data["total_real_distances_traveled"]
-    total_felt_distance_traveled = algo_data["total_felt_distance_traveled"]
-    nbr_on_street = algo_data["number_on_street"]
-
-    _, trdt_base = total_distance_traveled_list(
-        total_real_distance_traveled, total_real_distance_traveled_base,
-        buildup
-    )
-    tfdt_base = total_felt_distance_traveled_base
-
-    trdt, trdt_opt = total_distance_traveled_list(
-        total_real_distance_traveled, total_real_distance_traveled_opt, buildup
-    )
-    tfdt_opt = total_felt_distance_traveled_opt
-
-    if buildup:
-        bpp = bike_path_perc
-        tfdt = total_felt_distance_traveled
-        nos = [x / max(nbr_on_street) for x in nbr_on_street]
-    else:
-        bpp = list(reversed(bike_path_perc))
-        tfdt = list(reversed(total_felt_distance_traveled))
-        nos = list(reversed([x / max(nbr_on_street) for x in nbr_on_street]))
-
-    trdt_min = trdt_opt["all"]
-    trdt_max = trdt_base["all"]
-    tfdt_min = tfdt_opt
-    tfdt_max = tfdt_base
-
-    if tfdt_max - tfdt_min != 0:
-        ba = [(tfdt_max - i) / (tfdt_max - tfdt_min) for i in tfdt]
-    else:
-        ba = [(tfdt_max - i) for i in tfdt]
-
-    los = trdt["street"]
-
-    total_cost = sum_total_cost(cost, buildup)
-
-    bpp_normed = [i for i in bpp]
-    max_bpp = bpp_normed[-1]
-    total_cost_normed = [x / total_cost[-1] for x in total_cost]
-
-    # Plotting
-    save_path_ba = join(plot_folder, f'{save}_ba_{mode_str}.{params["plot_format"]}')
-    plot_ba_cost(bpp_normed, ba, total_cost_normed,
-                 [],
-                 [],
-                 save_path_ba,
-                 plot_cost=False,
-                 ex_inf=ex_inf,
-                 x_max=max(1.0, math.ceil(max_bpp * 10) / 10),
-                 y_max=max(1.0, math.ceil(max(ba) * 10) / 10),
-                 params=params)
-
-    for n, d in G.nodes(data=True):
-        G.nodes[n]["level"] = literal_eval(d["level"])
-        if "rampnode" in d.keys():
-            G.nodes[n]["rampnode"] = literal_eval(d["rampnode"])
-
-    bpp_layers = {i: [0] for i in set([d for n, d in G.nodes(data="level")])}
-    for layer in bpp_layers.keys():
-        H = deepcopy(G)
-        H.remove_nodes_from([n for n, d in G.nodes(data=True) if not d["level"] == layer])
-        total_len = total_len_of_bike_paths(H)
-        bike_path_len = 0
-        for ee in edited_edges:
-            if (ee[0], ee[1]) in list(H.edges()):
-                bike_path_len += H[ee[0]][ee[1]][0]["length"]
-            bpp_layers[layer].append(bike_path_len/total_len)
-    bpp_layers_plot = {i: [bpp_layer_i for bpp_layer_i in bpp_layer] for i, bpp_layer in bpp_layers.items()}
-
-    fig, ax = plt.subplots(dpi=params["dpi"], figsize=params["figs_ba_cost"])
-    ax.set_xlim(0.0, max(bpp_normed))
-    ax.set_ylim(0.0, 1.0)  # max(max(bpp_layers_plot.values()))
-    ax.set_ylabel(r"norm. rel. len. of bike paths per layer $\lambda_{i}$", fontsize=params["fs_axl"])
-    ax.set_xlabel(
-        r"normalized relative length of bike paths $\lambda$",
-        fontsize=params["fs_axl"],
-    )
-    ax.tick_params(axis="y", labelsize=params["fs_ticks"])
-    ax.tick_params(axis="x", labelsize=params["fs_ticks"])
-
-    ax.yaxis.set_minor_locator(AutoMinorLocator())
-    ax.yaxis.set_major_locator(ticker.MultipleLocator(0.2))
-    ax.xaxis.set_minor_locator(AutoMinorLocator())
-    ax.xaxis.set_major_locator(ticker.MultipleLocator(0.2))
-    for layer, bpp_layer_plot in bpp_layers_plot.items():
-        ax.plot(bpp_normed, bpp_layer_plot,
-                label=layer,
-                )
-
-    if params["titles"]:
-        ax.set_title("Bike Paths per Layer", fontsize=params["fs_title"])
-    if True:
-        ax.legend(loc="lower right", fontsize=params["fs_legend"], frameon=False)
-
-    save_path_ml = join(plot_folder, f'{save}_ml_{mode_str}.{params["plot_format"]}')
-    fig.savefig(save_path_ml, bbox_inches="tight")
-
-    if params["plot_evo"]:
-        evo_folder = join(paths["plot_folder"], "results", save, "evo")
-        Path(evo_folder).mkdir(parents=True, exist_ok=True)
-
-        (xmin, xmax), (ymin, ymax) = get_extent(G, pad=0.1)
-        evo_plot_points = np.sort(np.unique(np.concatenate([np.linspace(max(bpp_normed), 0.01, 30), np.array([1])])))
-
-        for bpp_cs in evo_plot_points:
-            bpp_x = min(bpp_normed, key=lambda x: abs(x - bpp_cs))
-            bpp_idx = next(x for x, val in enumerate(bpp_normed) if val == bpp_x)
-
-            H = deepcopy(G)
-            H.remove_edges_from([e for e in G.edges() if (e[0], e[1], 0) not in edited_edges[:bpp_idx+1]])
-            H.remove_nodes_from(list(nx.isolates(H)))
-
-            draw_ml_nw(H, save, save_folder=evo_folder, max_layers=len(set([d for n, d in G.nodes(data="level")])),
-                       title=f"{bpp_x:3.2f}", params=params, paths=paths, xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax)
-
-    sbgrp_algo["edited edges"] = algo_data["edited_edges"]
-    sbgrp_algo["end"] = end_plot
-    sbgrp_algo["bpp normed"] = bpp_normed
-    sbgrp_algo["bpp at end"] = max_bpp
-    sbgrp_algo["bpp complete"] = bpp
-    sbgrp_algo["ba"] = ba
-    sbgrp_algo["cost normed"] = total_cost_normed
-    sbgrp_algo["cost complete"] = total_cost
-    sbgrp_algo["number_on_street"] = nos
-    sbgrp_algo["los"] = los
-    sbgrp_algo["total_felt_distance_traveled"] = tfdt
-    sbgrp_algo["total_felt_distance_traveled_max"] = tfdt_max
-    sbgrp_algo["total_felt_distance_traveled_min"] = tfdt_min
-    sbgrp_algo["total_real_distances_traveled"] = trdt["all"]
-    sbgrp_algo["total_real_distance_traveled_max"] = trdt_max
-    sbgrp_algo["total_real_distance_traveled_min"] = trdt_min
-    sbgrp_algo["bp layers"] = json.dumps(bpp_layers_plot)
-
-    plt.close(fig)
-
-    save_algorithm_results(data_comp, join(comp_folder, f"comp_{save}.json"))
-
-
-def average_artificial_network_layers(saves, paths, params, figsave="comp_average_layers", mode="010", layers=10):
-
-    plot_folder = join(paths["plot_folder"], "results")
-
-    all_bp_layers = {k: [] for k in range(0, layers)}
-    bpp_base = np.linspace(0, 1, num=10000)
-
-    for nw_name, save in saves.items():
-        data = load_algorithm_results(join(paths["comp_folder"], f"comp_{save}.json"))
-        bpp = data["algorithm"][mode]["bpp complete"]
-        bp_layers = data["algorithm"][mode]["bp layers"]
-        bp_layers = {int(k): v for k, v in bp_layers.items()}
-        for k in range(0, layers):
-            f = interpolate.interp1d(bpp, bp_layers[k])
-            all_bp_layers[k].append(f(bpp_base))
-    all_bp_layers = {k: np.mean(np.array(bps_layer), axis=0) for k, bps_layer in all_bp_layers.items()}
-
-    fig, ax = plt.subplots(dpi=params["dpi"], figsize=params["figs_ba_cost"])
-    ax.set_xlim(0.0, 1.0)
-    ax.set_ylim(0.0, 1.0)
-    ax.set_ylabel(r"norm. rel. len. of bike paths per layer $\lambda_{i}$", fontsize=params["fs_axl"])
-    ax.set_xlabel(
-        r"normalized relative length of bike paths $\lambda$",
-        fontsize=params["fs_axl"],
-    )
-    ax.tick_params(axis="y", labelsize=params["fs_ticks"])
-    ax.tick_params(axis="x", labelsize=params["fs_ticks"])
-
-    ax.yaxis.set_minor_locator(AutoMinorLocator())
-    ax.yaxis.set_major_locator(ticker.MultipleLocator(0.2))
-    ax.xaxis.set_minor_locator(AutoMinorLocator())
-    ax.xaxis.set_major_locator(ticker.MultipleLocator(0.2))
-    for layer, bpp_layer_plot in all_bp_layers.items():
-        ax.plot(bpp_base, bpp_layer_plot, label=layer)
-
-    ax.set_title("Bike Paths per Layer", fontsize=params["fs_title"])
-    ax.legend(loc="lower right", fontsize=params["fs_legend"], frameon=False)
-
-    save_path_ml = join(plot_folder, f'{figsave}.{params["plot_format"]}')
-    fig.savefig(save_path_ml, bbox_inches="tight")

@@ -1,6 +1,9 @@
 """
 This module includes all necessary functions for the data preparation and handling.
 """
+import bisect
+import numpy as np
+from copy import deepcopy
 from os.path import join
 from pathlib import Path
 from shutil import copyfile
@@ -18,7 +21,7 @@ def prep_city(
     nominatim_name: str | None = None,
     nominatim_result: int = 1,
     car_only_street_types: list[str] | None = None,
-    ensure_highway_diff: bool = False,
+    simplification_differ: list[str] | None = None,
     consolidate: bool = False,
     intersection_tol: float = 35,
     remove_dead_ends: bool = False,
@@ -52,8 +55,8 @@ def prep_city(
         results position of the city for the given name (Default value = 1)
     car_only_street_types : list[str] | None
         List of generally car-only street types to keep (Default value = ["motorway", "trunk"])
-    ensure_highway_diff : bool
-        Set true if graph simplification should ensure all highway tags. (Default value = False)
+    simplification_differ : list[str] | None
+        Edge attribute names for relaxing the strictness of endpoint determination (see osmnx simplify_graph function). (Default value = None)
     consolidate : bool
         Set true if intersections should be consolidated. (Default value = False)
     intersection_tol : float
@@ -116,7 +119,7 @@ def prep_city(
                 bbox,
                 network_type=network_type,
                 car_only_street_types=car_only_street_types,
-                ensure_highway_diff=ensure_highway_diff,
+                simplification_differ=simplification_differ,
                 consolidate=consolidate,
                 intersection_tol=intersection_tol,
                 remove_dead_ends=remove_dead_ends,
@@ -140,8 +143,8 @@ def prep_city(
         # Loading trips inside bbox
         print("Mapping stations and calculation trips on map given by bbox")
         trips_b, stations_b = load_trips(G_b, input_csv)
-        trips_b = trip_cyclist_type_split(
-            trips_b, cyclist_split=params["cyclist_split"]
+        trips_b = trip_traveler_type_split(
+            trips_b, traveler_split=params["traveler_split"]
         )
         print(
             f"Number of stations: {len(stations_b)}, "
@@ -171,6 +174,8 @@ def prep_city(
 
         ox.save_graphml(G_b, join(output_folder, f"{save_name}_bbox.graphml"))
         save_demand(trips_b, join(output_folder, f"{save_name}_bbox_demand.json"))
+        with open(join(output_folder, f"{save_name}_bbox_exinf_edges.json"), "w") as fp:
+            json.dump([(u, v) for u, v, d in G_b.edges(data="ex_inf") if d], fp)
 
     if by_city:
         if not cached_graph:
@@ -181,12 +186,13 @@ def prep_city(
                 nominatim_result,
                 network_type=network_type,
                 car_only_street_types=car_only_street_types,
-                ensure_highway_diff=ensure_highway_diff,
+                simplification_differ=simplification_differ,
                 consolidate=consolidate,
                 intersection_tol=intersection_tol,
                 remove_dead_ends=remove_dead_ends,
                 dead_end_tol=dead_end_tol,
                 params=params,
+                paths=paths,
             )
         else:
             print("Loading cached map of city")
@@ -205,8 +211,8 @@ def prep_city(
         print("Mapping stations and calculation trips on city map.")
         polygon_c = ox.geocode_to_gdf(nominatim_name, which_result=nominatim_result)
         trips_c, stations_c = load_trips(G_c, input_csv, polygon=polygon_c)
-        trips_c = trip_cyclist_type_split(
-            trips_c, cyclist_split=params["cyclist_split"]
+        trips_c = trip_traveler_type_split(
+            trips_c, traveler_split=params["traveler_split"]
         )
         print(
             f"Number of stations: {len(stations_c)}, "
@@ -236,6 +242,8 @@ def prep_city(
 
         ox.save_graphml(G_c, join(output_folder, f"{save_name}_city.graphml"))
         save_demand(trips_c, join(output_folder, f"{save_name}_city_demand.json"))
+        with open(join(output_folder, f"{save_name}_city_exinf_edges.json"), "w") as fp:
+            json.dump([(u, v) for u, v, d in G_c.edges(data="ex_inf") if d], fp)
 
     if by_polygon:
         # Download cropped map (polygon)
@@ -247,12 +255,13 @@ def prep_city(
                 polygon,
                 network_type=network_type,
                 car_only_street_types=car_only_street_types,
-                ensure_highway_diff=ensure_highway_diff,
+                simplification_differ=simplification_differ,
                 consolidate=consolidate,
                 intersection_tol=intersection_tol,
                 remove_dead_ends=remove_dead_ends,
                 dead_end_tol=dead_end_tol,
                 params=params,
+                paths=paths,
             )
         else:
             print("Loading cached map.")
@@ -270,7 +279,7 @@ def prep_city(
         # Loading trips inside the polygon
         print("Mapping stations and calculation trips in polygon.")
         trips, stations = load_trips(G, input_csv, polygon=polygon)
-        trips = trip_cyclist_type_split(trips, cyclist_split=params["cyclist_split"])
+        trips = trip_traveler_type_split(trips, traveler_split=params["traveler_split"])
         print(
             f"Number of stations: {len(stations)}, "
             f"Number of trips: {sum([sum(t.values()) for t in trips.values()]):3.2f}, "
@@ -298,110 +307,116 @@ def prep_city(
         )
         ox.save_graphml(G, join(output_folder, f"{save_name}.graphml"))
         save_demand(trips, join(output_folder, f"{save_name}_demand.json"))
+        with open(join(output_folder, f"{save_name}_exinf_edges.json"), "w") as fp:
+            json.dump([(u, v) for u, v, d in G.edges(data="ex_inf") if d], fp)
 
-def triangular_lattice_graph(n: int, m: int, bike_highways=None, central_node=None, shift: bool = False):
+
+def noisy_demand(
+    demand_dict: dict,
+    delta: float,
+    nodes_noise: dict,
+    rng: np.random.Generator = None,
+    ):
     """
+
     Parameters
     ----------
-    n : int
-        Number of columns of triangles.
-    m : int
-        Number of rows of triangles.
-    bike_highways
-    central_node
-    shift
+    demand_dict
+    delta
+    nodes_noise
+    rng
 
     Returns
     -------
-    output : tuple[nx.MultiDiGraph, shp.geometry.polygon.Polygon]
-        Triangular lattice graph and polygon of the area of the graph.
+
     """
-    if bike_highways is None:
-        bike_highways = [2]
-    g = nx.triangular_lattice_graph(n, m, periodic=False, with_positions=True,  create_using=nx.Graph)
+    if rng is None:
+        rng = np.random.default_rng()
 
-    bc = nx.betweenness_centrality(g)
-    sp = nx.shortest_path(g, source=max(bc, key=bc.get))
-    del_nodes = []
-    for v, d in g.nodes(data=True):
-        if len(sp[v]) - 1 > n / 2:
-            del_nodes.append(v)
-    g.remove_nodes_from(del_nodes)
-    nx.relabel_nodes(g, {n: idx for idx, n in enumerate(g.nodes)}, copy=False)
+    if not set(type(k) for k in demand_dict.keys()) == {tuple}:
+        noisy_demand_dict = {literal_eval(od): deepcopy(trips) for od, trips in demand_dict.items()}
+    else:
+        noisy_demand_dict = {od: deepcopy(trips) for od, trips in demand_dict.items()}
 
-    max_x = max([pos[0] for v, pos in g.nodes(data="pos")])
-    max_y = max([pos[1] for v, pos in g.nodes(data="pos")])
+    if nodes_noise is None:
+        nodes = set()
+        for od in noisy_demand_dict.keys():
+            nodes.add(od[0])
+            nodes.add(od[1])
+        nodes_noise = {node: rng.uniform(1 - delta, 1 + delta) for node in nodes}
 
-    nx.set_node_attributes(g, {v: pos[0] - max_x / 2 for v, pos in
-                               g.nodes(data="pos")}, "x")
-    nx.set_node_attributes(g, {v: pos[1] - max_y / 2 for v, pos in
-                               g.nodes(data="pos")}, "y")
+    for od, noisy_trips in noisy_demand_dict.items():
+        for c_type in noisy_trips.keys():
+            demand_old = demand_dict[f"{od}"][c_type]
+            noise_factor = (nodes_noise[od[0]] + nodes_noise[od[1]]) / 2
+            noisy_demand_dict[od][c_type] = demand_old * noise_factor
+    return noisy_demand_dict, nodes_noise
 
 
-    nx.set_edge_attributes(g, {e: 1 for e in g.edges()}, "length")
-    nx.set_edge_attributes(g, {e: False for e in g.edges()}, "bike_highway")
-    nx.set_edge_attributes(g, {e: False for e in g.edges()}, "blocked")
-    nx.set_node_attributes(g, {n: False for n in g.nodes()}, "bike_highway")
-    nx.set_node_attributes(g, {n: 0 for n in g.nodes()}, "level")
+def noisy_penalty(
+    penalty_dict: dict,
+    delta: float,
+    max_penalty: float = 1.0,
+    min_penalty: float = 0.0,
+    rng: np.random.Generator = None,
+    ):
+    if rng is None:
+        rng = np.random.default_rng()
 
-    for v, d in g.nodes(data=True):
-        for k in list(d.keys()):
-            if k in ["pos"]:
-                del g.nodes[v][k]
+    high = 1 + delta
+    low = 1 - delta
 
-    if central_node is None:
-        bc = nx.betweenness_centrality(g)
-        central_node = max(bc, key=bc.get)
-    triangular_bike_highways(g, central_node=central_node, lengths=bike_highways)
-    if shift:
-        for highway_length in bike_highways:
-            for i in range(1, highway_length):
-                shift_nodes = [s_n for s_n in get_k_neighbours(g, central_node, i) if g.nodes[s_n]["x"] > 0.0 and abs(g.nodes[s_n]["y"]) <= np.tan(np.pi/3)*g.nodes[s_n]["x"]]
-                for v in shift_nodes:
-                    if not g.nodes[v]["bike_highway"]:
-                        triangular_bike_highways(g, central_node=v, lengths=[highway_length])
+    noisy_penalty_dict = deepcopy(penalty_dict)
+    noisy_penalty_dict = dict(sorted(noisy_penalty_dict.items(), key=lambda x: x[1][0]))
 
-    for u, v, d in g.edges(data=True):
-        if "ramp" not in d.keys():
-            d["ramp"] = False
+    for k, old_penalties in noisy_penalty_dict.items():
+        for idx, old_penalty in enumerate(old_penalties):
+            if len(old_penalties) == 1:
+                old_penalty_lower = -np.inf
+                old_penalty_higher = np.inf
+            else:
+                if idx == 0:
+                    old_penalty_lower = -np.inf
+                    old_penalty_higher = old_penalties[idx + 1]
+                elif idx == len(old_penalties) - 1:
+                    old_penalty_lower = old_penalties[idx - 1]
+                    old_penalty_higher = np.inf
+                else:
+                    old_penalty_lower = old_penalties[idx - 1]
+                    old_penalty_higher = old_penalties[idx + 1]
 
-    nx.set_edge_attributes(g, {(u, v): d for u, v, d in g.edges(data="length")}, "cost")
+            sorted_penalties_tier = [v[idx] for v in noisy_penalty_dict.values()]
+            sorted_penalties_tier.sort()
 
-    g.remove_nodes_from(list(nx.isolates(g)))
+            old_penalty_index_tier = bisect.bisect(sorted_penalties_tier, old_penalty)
 
-    bpp_layers = set([d for n, d in g.nodes(data="level")])
-    layer_edges = dict()
-    layer_nodes = dict()
-    for layer in bpp_layers:
-        h = deepcopy(g)
-        h.remove_nodes_from([n for n, d in g.nodes(data=True) if not d["level"] == layer])
-        layer_edges[layer] = len(h.edges)
-        layer_nodes[layer] = len(h.nodes)
+            if len(sorted_penalties_tier) == 1:
+                old_penalty_lower_tier = -np.inf
+                old_penalty_higher_tier = np.inf
+            elif old_penalty_index_tier <= 1:
+                old_penalty_lower_tier = -np.inf
+                old_penalty_higher_tier = sorted_penalties_tier[old_penalty_index_tier]
+            elif old_penalty_index_tier == len(sorted_penalties_tier):
+                old_penalty_lower_tier = sorted_penalties_tier[old_penalty_index_tier - 2]
+                old_penalty_higher_tier = np.inf
+            else:
+                old_penalty_lower_tier = sorted_penalties_tier[old_penalty_index_tier - 2]
+                old_penalty_higher_tier = sorted_penalties_tier[old_penalty_index_tier]
 
-    print(f"{n}-hex-grid with layers: {bpp_layers} \n"
-          f"Total: nodes: {nx.number_of_nodes(g)}, edges {nx.number_of_edges(g)} \n"
-          f"Layer: nodes: {layer_nodes} edges: {layer_edges}")
+            new_penalty = old_penalty * rng.uniform(low, high)
 
-    g = nx.MultiDiGraph(g)
-    g = nx.convert_node_labels_to_integers(g, first_label=1, label_attribute="old_node_label")
-    old2new = {n_old: n_new for n_new, n_old in g.nodes(data="old_node_label")}
-    for n, d in g.nodes(data=True):
-        if "rampnode" in d.keys():
-            d["rampnode"] = old2new[d["rampnode"]]
-    g = add_osmnx_data(g)
+            while new_penalty < old_penalty_lower_tier or new_penalty > old_penalty_higher_tier or new_penalty < old_penalty_lower or new_penalty > old_penalty_higher:
+                new_penalty = old_penalty * rng.uniform(low, high)
 
-    coords = [(d["x"], d["y"]) for v, d in g.nodes(data=True)]
-    poly = polygon_from_coordinates(coords)
+            new_penalty = min(max_penalty, new_penalty)
+            new_penalty = max(min_penalty, new_penalty)
+            noisy_penalty_dict[k][idx] = new_penalty
 
-    for u, v, d in g.edges(data=True):
-        if "ramp" not in d.keys():
-            print((u, v))
-
-    return g, poly
+    return noisy_penalty_dict
 
 
 def gen_noisy_demand(
-    clean_demand: dict,
+    clean_demand,
     delta: float,
     save: str,
     noisy_demand_save: str,
@@ -428,8 +443,8 @@ def gen_noisy_demand(
 
 
 def gen_noisy_penalty(
-    penalties_dict: dict,
-    penalty: dict,
+    penalties_dict,
+    penalty,
     delta: float,
     save: str,
     noisy_penalty_save: str,
@@ -456,32 +471,3 @@ def gen_noisy_penalty(
              join(noisy_penalty_folder, f"{noisy_penalty_save}.graphml"))
     copyfile(join(paths["input_folder"], save, f"{save}_demand.json"),
              join(noisy_penalty_folder, f"{noisy_penalty_save}_demand.json"))
-
-
-def save_data(g, demand, poly, save, g_demand_folder, poly_folder):
-    """
-    Saves g and demand in the "g_demand_folder" and the poly in the "poly_folder". If these folders do not exist, they and all necessary parent folders are created.
-
-    Parameters
-    ----------
-    g : nx.MultiDiGraph
-    demand : dict[tuple[int, int], dict[int, float]]
-    poly : shp.geometry.polygon.Polygon
-    save : str
-    g_demand_folder : str
-    poly_folder : str
-
-    Returns
-    -------
-
-    """
-    Path(g_demand_folder).mkdir(parents=True, exist_ok=True)
-
-    Path(poly_folder).mkdir(parents=True, exist_ok=True)
-
-    ox.save_graphml(g, filepath=join(g_demand_folder, f"{save}.graphml"))
-
-    with open(join(g_demand_folder, f"{save}_demand.json"), "w") as fp:
-        json.dump({str(k): {int(v_k): v_v for v_k, v_v in v.items()} for k, v in demand.items()}, fp)
-
-    save_polygon_as_json(poly, join(poly_folder, f"{save}.json"))

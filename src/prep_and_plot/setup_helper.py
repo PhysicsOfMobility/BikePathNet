@@ -44,8 +44,8 @@ def create_default_params() -> dict:
     """
     params = {}
     params = {}
-    params["cyclist_types"] = 1
-    params["cyclist_split"] = {1: 1}
+    params["traveler_types"] = 1
+    params["traveler_split"] = {1: 1}
     params["bike_highways"] = False
     params["modes"] = [(1, False, 1)]  # Modes used for algorithm and plotting
     params["save_edge_load"] = False
