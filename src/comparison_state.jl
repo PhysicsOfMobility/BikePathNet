@@ -324,3 +324,129 @@ function get_comparison_bp_from_algorithm_results(algo_file, comp_file, buildup=
 
     return bike_paths[1:idx]
 end
+
+function calculate_base_times(experiment_file)
+    experiment_config = load_experiment(experiment_file)
+    algorithm_config = experiment_config.algorithm_config
+
+    if !isnothing(log_file(experiment_config))
+        mkpath(dirname(log_file(experiment_config)))
+        setup_logger(log_file(experiment_config), experiment_config.save)
+    else
+        setup_logger(nothing, experiment_config.save)
+    end
+
+    g = load_graph(graph_file(experiment_config), experiment_config.graph_type)
+
+    (ex_inf_perc, total_len, nbr_of_edges) = ex_inf_percentage(g)
+    @info "Total bike network length: $nbr_of_edges edges with $total_len km and $(ex_inf_perc*100)% ex inf."
+
+    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) ($(count(!e.blocked for (_, e) in edges(g))) editable) edges."
+    trips = load_trips(trips_file(experiment_config), experiment_config.travelers, experiment_config.trip_type)
+    @info "Loaded $(sum([length(trip_vector) for trip_vector in values(trips)])) unique trips ($(typeof(first(values(trips))[1]))) between $(length(unique([station for trip_vector in values(trips) for trip in trip_vector for station in [trip.origin, trip.destination]]))) stations."
+
+    @info "Calculating travel times."
+    trips = set_baseline_demand(trips, g, algorithm_config)
+    od_pairs = unique([(trip.origin, trip.destination) for trip_vector in values(trips) for trip in trip_vector])
+    
+    trip_times = Dict("$od" => Dict("1" => -1.0, "2" => -1.0, "3" => -1.0, "4" => -1.0) for od in od_pairs)
+    for (_, trips_o) in trips
+        for trip in trips_o
+            trip_times["($(trip.origin), $(trip.destination))"]["$(trip.traveler.id)"] = trip.t_0
+        end
+    end
+
+    save_comparison_state_result(output_file(experiment_config), trip_times)
+end
+
+function calculate_optimal_times(experiment_file)
+    experiment_config = load_experiment(experiment_file)
+    optimal_config = AlgorithmConfig(
+        buildup=false,
+        use_existing_infrastructure=false,
+        add_exinf_edges=Dict((-1, -1) => 0),
+        use_blocked_infrastructure=false,
+        add_blocked_edges=[(-1, -1)],
+        built_from_scratch=false,
+        save_edge_loads=false,
+        minmode=PureCyclists(),
+        check_load=true,
+        reference_mode=experiment_config.algorithm_config.reference_mode,
+    )
+
+    if !isnothing(log_file(experiment_config))
+        mkpath(dirname(log_file(experiment_config)))
+        setup_logger(log_file(experiment_config), experiment_config.save)
+    else
+        setup_logger(nothing, experiment_config.save)
+    end
+
+    g = load_graph(graph_file(experiment_config), experiment_config.graph_type)
+    prepare_graph!(g, optimal_config)
+    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) ($(count(!e.blocked for (_, e) in edges(g))) editable) edges."
+    trips = load_trips(trips_file(experiment_config), experiment_config.travelers, experiment_config.trip_type)
+    @info "Loaded $(sum([length(trip_vector) for trip_vector in values(trips)])) unique trips ($(typeof(first(values(trips))[1]))) between $(length(unique([station for trip_vector in values(trips) for trip in trip_vector for station in [trip.origin, trip.destination]]))) stations."
+
+    travelers = unique([trip.traveler for trip_vector in values(trips) for trip in trip_vector])
+    optimal_travelers = Dict([
+        (t.id, Traveler(
+            id=t.id,
+            mode=t.mode,
+            speed=t.speed,
+            car_traffic_impact=t.car_traffic_impact,
+            bike_infrastructure_impact=Dict([(k, minimum(values(t.bike_infrastructure_impact))) for k in keys(t.bike_infrastructure_impact)]),
+            speed_limit_impact=t.speed_limit_impact,
+            slope_penalty=t.slope_penalty,
+            intersection_penalty=t.intersection_penalty,
+            bike=t.bike,
+        )
+        )
+        for t in travelers])
+    trips_new = Dict([(trip_origin, [@set trip.traveler = optimal_travelers[trip.traveler.id] for trip in trip_vector]) for (trip_origin, trip_vector) in trips])
+
+    sps, _, _ = create_shortest_path_states(g, trips_new; aggregator=EverythingAggregator)
+    trips = Dict{Int,valtype(trips_new)}()
+    for state in sps
+        for trip in state.trips
+            if !haskey(trips, trip.origin)
+                trips[trip.origin] = []
+            end
+            trip_new = @set trip.t_0 = state.felt_length[trip.destination]
+            push!(trips[trip_new.origin], trip_new)
+        end
+    end
+
+    od_pairs = unique([(trip.origin, trip.destination) for trip_vector in values(trips) for trip in trip_vector])
+    
+    trip_times = Dict("$od" => Dict("1" => -1.0, "2" => -1.0, "3" => -1.0, "4" => -1.0) for od in od_pairs)
+    for (_, trips_o) in trips
+        for trip in trips_o
+            trip_times["($(trip.origin), $(trip.destination))"]["$(trip.traveler.id)"] = trip.t_0
+        end
+    end
+
+    save_comparison_state_result(output_file(experiment_config), trip_times)
+end
+
+"""
+Save an [`Experiment`](@ref) and a list of edges `bike_paths` which should have
+bike paths on them to a `json` file at `file`.
+"""
+function save_comparison_params(file, experiment_config, bike_paths)
+    bike_paths = Dict(string(k) => v for (k, v) in bike_paths)
+    data = @ntuple experiment_config bike_paths
+    open(file, "w") do io
+        print(io, to_pretty_json(data))
+    end
+end
+
+"""
+Load an [`Experiment`](@ref) and a list of edges `bike_paths` which should have
+bike paths on them from a `json` file at `file`.
+"""
+function load_comparison_params(file)
+    data = JSON.parsefile(file)
+    experiment_config = Serde.deser(Experiment, data["experiment_config"])
+    bike_paths = Dict(_parse_pair(k) => Int(v) for (k, v) in data["bike_paths"])
+    return experiment_config, bike_paths
+end

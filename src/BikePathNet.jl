@@ -24,6 +24,14 @@ using Random
 using LoggingExtras
 using Base.Threads
 using ProgressBars
+using LinearAlgebra
+using Optim
+using NLSolversBase: only_fg!
+using Printf
+using Statistics
+using XLSX
+using LogExpFunctions
+using Distributions
 
 include("docstrings.jl")
 
@@ -41,7 +49,7 @@ abstract type AbstractMinmode end
 Supertype for all minmode states.
 To implement your own minmode state `MyMinmodeState` for your minmode `MyMinmode`,
 you need to define it as a subtype of this type, together with the interface methods:
-- [`path_loads(state::MyMinmodeState, shortest_path_state)`](@ref BikePathNet.path_loads)
+- [`path_loads(state::MyMinmodeState, shortest_path_state, g::Graph)`](@ref BikePathNet.path_loads)
 - [`set_path_loads!(state::MyMinmodeState, path_id, path_loads)`](@ref BikePathNet.set_path_loads!)
 - [`_edge_load(e, minstate::MyMinmodeState)`](@ref BikePathNet._edge_load)
 - [`_edge_load(e, seg, minstate::MyMinmodeState)`](@ref BikePathNet._edge_load)
@@ -61,6 +69,11 @@ of this type, together with the interface methods:
 """
 abstract type AbstractAggregator end
 
+"""
+Supertype for all mode choice paramters.
+"""
+abstract type ModeChoiceParameters end
+
 include("logging.jl")
 
 include("graph.jl")
@@ -73,6 +86,16 @@ export Traveler
 
 include("trip.jl")
 export Trip, VariableTrip, number_of_users, load_trips
+
+include("mode_choice_fit.jl")
+export FitConfiguration, save_fit_configuration, load_fit_configuration
+export OptimizerSettings
+export BasicModeChoiceParameters, BasicModeChoiceFit
+export AdvancedModeChoiceParameters, AdvancedModeChoiceFit
+export save_mode_choice_parameters, load_mode_choice_parameters
+export fit_basic_model, fit_advanced_model, predict_mode_shares
+export analyze_variant
+export build_travel_time_matrix, build_variable_demand
 
 include("algorithm_config.jl")
 export AlgorithmConfig
@@ -109,5 +132,6 @@ include("comparison_state.jl")
 export calculate_optimal_comparison_state, calculate_base_comparison_state
 export calculate_comparison_state
 export save_comparison_state_result, load_comparison_state_result
+export calculate_base_times, calculate_optimal_times
 
 end  # BikePathNet
