@@ -174,8 +174,6 @@ def prep_city(
 
         ox.save_graphml(G_b, join(output_folder, f"{save_name}_bbox.graphml"))
         save_demand(trips_b, join(output_folder, f"{save_name}_bbox_demand.json"))
-        with open(join(output_folder, f"{save_name}_bbox_exinf_edges.json"), "w") as fp:
-            json.dump([(u, v) for u, v, d in G_b.edges(data="ex_inf") if d], fp)
 
     if by_city:
         if not cached_graph:
@@ -242,8 +240,6 @@ def prep_city(
 
         ox.save_graphml(G_c, join(output_folder, f"{save_name}_city.graphml"))
         save_demand(trips_c, join(output_folder, f"{save_name}_city_demand.json"))
-        with open(join(output_folder, f"{save_name}_city_exinf_edges.json"), "w") as fp:
-            json.dump([(u, v) for u, v, d in G_c.edges(data="ex_inf") if d], fp)
 
     if by_polygon:
         # Download cropped map (polygon)
@@ -307,8 +303,6 @@ def prep_city(
         )
         ox.save_graphml(G, join(output_folder, f"{save_name}.graphml"))
         save_demand(trips, join(output_folder, f"{save_name}_demand.json"))
-        with open(join(output_folder, f"{save_name}_exinf_edges.json"), "w") as fp:
-            json.dump([(u, v) for u, v, d in G.edges(data="ex_inf") if d], fp)
 
 
 def noisy_demand(

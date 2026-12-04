@@ -670,8 +670,8 @@ def get_traffic_signal_nodes(
 
 
 def check_existing_infrastructure(
-    exinf: str | list[str], ex_inf_type: dict | None = None,
-) -> tuple[bool, int]:
+    exinf: str | list[str], ex_inf_type: dict | None = None
+) -> bool:
     """Check if the existing bike path/lane infrastructure meets the required
     type defined in ex_inf_type or not. Check OSM wiki for possible values.
     https://wiki.openstreetmap.org/wiki/Key:cycleway
@@ -685,9 +685,9 @@ def check_existing_infrastructure(
 
     Returns
     -------
-    output : tuple[bool, int]
-        Returns (True, infrastrucutre quality level) if existing infrastructure type meets the
-        requirements or (False, 0) if not.
+    output : bool
+        Returns True if existing infrastructure type meets the
+        requirements or False if not.
 
     """
     if ex_inf_type is None:
@@ -884,8 +884,8 @@ def prepare_downloaded_map(
         Set true if (short) dead-ends should be removed. (Default value = False)
     dead_end_tol : float
         Maximal length of removed dead-ends in meters (Default value = 50)
-    ex_inf : dict or None
-        Which cycleways should be accepted as ex inf and their quality level (Default value = None)
+    ex_inf : list[str] or None
+        Which cycleways should be accepted as ex inf (Default value = None)
     elevation_raster_file : str | None = None
         Raster file with elevation data.
 
@@ -895,7 +895,7 @@ def prepare_downloaded_map(
 
     """
     if ex_inf is None:
-        ex_inf = {"track": 2, "opposite_track": 2, "separate": 2}
+        ex_inf = ["track", "opposite_track", "separate"]
     if car_only_street_types is None:
         car_only_street_types = ["motorway", "motorway_link", "trunk", "trunk_link"]
     if edge_attr_aggs is None:
@@ -907,42 +907,30 @@ def prepare_downloaded_map(
     # Check where bike paths/lanes already exist
     print("Check for existing infrastructure.")
     for u, v, k, d in G.edges(keys=True, data=True):
-        if check_existing_infrastructure(d.get("cycleway", "missing"), ex_inf)[0]:
+        if check_existing_infrastructure(d.get("cycleway", "missing"), ex_inf):
             d["ex_inf"] = True
-            d["bike_infrastructure"] = check_existing_infrastructure(d.get("cycleway", "missing"), ex_inf)[1]
-        elif check_existing_infrastructure(d.get("cycleway:right", "missing"), ex_inf)[0]:
+        elif check_existing_infrastructure(d.get("cycleway:right", "missing"), ex_inf):
             d["ex_inf"] = True
-            d["bike_infrastructure"] = check_existing_infrastructure(d.get("cycleway:right", "missing"), ex_inf)[1]
-        elif check_existing_infrastructure(d.get("cycleway:left", "missing"), ex_inf)[0]:
+        elif check_existing_infrastructure(d.get("cycleway:left", "missing"), ex_inf):
             d["ex_inf"] = True
-            d["bike_infrastructure"] = check_existing_infrastructure(d.get("cycleway:left", "missing"), ex_inf)[1]
         elif d.get("bicycle", "missing") == "use_sidepath":
             d["ex_inf"] = True
-            d["bike_infrastructure"] = 1
         elif d.get("sidewalk:both:bicycle", "missing") == "yes":
             d["ex_inf"] = True
-            d["bike_infrastructure"] = 2
         elif d.get("sidewalk:right:bicycle", "missing") == "yes":
             d["ex_inf"] = True
-            d["bike_infrastructure"] = 2
         elif d.get("sidewalk:left:bicycle", "missing") == "yes":
             d["ex_inf"] = True
-            d["bike_infrastructure"] = 2
         elif d.get("sidewalk:left:bicycle", "missing") == "designated":
             d["ex_inf"] = True
-            d["bike_infrastructure"] = 2
         elif d.get("cycleway:right:bicycle", "missing") == "designated":
             d["ex_inf"] = True
-            d["bike_infrastructure"] = 2
         elif d.get("cycleway:left:bicycle", "missing") == "designated":
             d["ex_inf"] = True
-            d["bike_infrastructure"] = 2
         elif d["highway"] == "bike_path":
             d["ex_inf"] = True
-            d["bike_infrastructure"] = 2
         else:
             d["ex_inf"] = False
-            d["bike_infrastructure"] = 0
 
     print(f"Starting graph cleaning with {len(G.nodes())} nodes and {len(G.edges())} edges.")
     # Remove car-only edges
@@ -1033,7 +1021,6 @@ def prepare_downloaded_map(
         d["cost"] = d["length"]
 
     print(f"Final with {len(G.nodes())} nodes and {len(G.edges())} edges.")
-    print(f"Existing infrastructure: {sum(d["length"] for _, _, d in G.edges(data=True) if d["ex_inf"]) / sum(d for _, _, d in G.edges(data="length"))} edges.")
 
     return G
 

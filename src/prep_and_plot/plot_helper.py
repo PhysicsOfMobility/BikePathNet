@@ -8,6 +8,7 @@ import networkx as nx
 import numpy as np
 import osmnx as ox
 import pyproj
+import shapely
 import shapely.ops as ops
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
