@@ -107,14 +107,6 @@ experiment = BikePathNet.Experiment(
         log_file=["logs", "$(base_save).log"],
     )
 
-base_time_experiment_file = datadir("input", base_save, "$(base_save)_base_times_params.json")
-#BikePathNet.save_experiment(base_time_experiment_file, experiment)
-#BikePathNet.calculate_base_times(base_time_experiment_file)
-
-optimal_time_experiment_file = datadir("input", base_save, "$(base_save)_optimal_times_params.json")
-#BikePathNet.save_experiment(optimal_time_experiment_file, experiment)
-#BikePathNet.calculate_optimal_times(optimal_time_experiment_file)
-
 modes = Dict(
     #"000" => (BikePathNet.CyclistsLengthNormed(), false),
     #"001" => (BikePathNet.CyclistsLengthNormed(), true),
