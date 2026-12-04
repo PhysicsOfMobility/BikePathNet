@@ -380,7 +380,7 @@ end
 
 """Read the travel time, demand and distance workbooks once."""
 function load_raw_sheets(travel_file, demand_file, distance_file;
-                         mode_names = ["pedestrian", "bike", "car"], scan_max::Int = 2000)
+                         mode_names = ["Fuß", "Rad", "ÖV", "MIV"], scan_max::Int = 2000)
     return (travel   = _read_workbook(travel_file, mode_names; scan_max),
             demand   = _read_workbook(demand_file, mode_names; scan_max),
             distance = _read_workbook(distance_file, mode_names; scan_max))
@@ -391,7 +391,7 @@ Determine the zone block size `n`: all matrices and modes must have identical
 IDs in header row and column, and no gaps off the diagonal.
 Returns `(n, zone_ids)`.
 """
-function detect_zone_block(raw; mode_names = ["pedestrian", "bike", "car"], scan_max::Int = 2000)
+function detect_zone_block(raw; mode_names = ["Fuß", "Rad", "ÖV", "MIV"], scan_max::Int = 2000)
     scans = Tuple{String,Vector{Float64},Vector{Float64},BitMatrix}[]
     for (wb, label) in ((raw.travel, "travel"), (raw.demand, "demand"), (raw.distance, "distance"))
         for mode in mode_names
@@ -430,7 +430,7 @@ function detect_zone_block(raw; mode_names = ["pedestrian", "bike", "car"], scan
 end
 
 """Extract the `n x n` blocks into `n x n x K` arrays (travel, demand, distance)."""
-function load_all_data(raw, n::Int; mode_names = ["pedestrian", "bike", "car"])
+function load_all_data(raw, n::Int; mode_names = ["Fuß", "Rad", "ÖV", "MIV"])
     K = length(mode_names)
     travel, demand, distance = (Array{Float64}(undef, n, n, K) for _ in 1:3)
     for (k, mode) in enumerate(mode_names)
@@ -496,7 +496,7 @@ end
 # ============================================================
 
 """Check per mode whether the travel time predictor varies enough to identify `gamma`."""
-function structural_diagnosis(x, avail; mode_names = ["pedestrian", "bike", "car"], ident_rel_tol = 1e-8)
+function structural_diagnosis(x, avail; mode_names = ["Fuß", "Rad", "ÖV", "MIV"], ident_rel_tol = 1e-8)
     rows = StructuralRow[]
     for (k, mode) in enumerate(mode_names)
         col = x[avail[:, k], k]
@@ -587,10 +587,10 @@ struct ModelSpec
 end
 
 function ModelSpec(x, counts, avail, free_gamma;
-                   zone_o = Int[], zone_d = Int[], n_group::Int = 0, ridge::Float64 = 0.0, bound_tol=1e-9,
+                   zone_o = Int[], zone_d = Int[], n_group::Int = 0, ridge::Real = 0.0, bound_tol=1e-9,
                    reference_mode::Int = 4,
                    settings::OptimizerSettings = OptimizerSettings(),
-                   mode_names = ["pedestrian", "bike", "car"])
+                   mode_names = ["Fuß", "Rad", "ÖV", "MIV"])
     K = size(x, 2)
     use_zones = !isempty(zone_o)
     use_zones && n_group < 2 && error("Zone model requires at least 2 parameter groups.")
@@ -1112,7 +1112,7 @@ Fit the basic model V_k = eta_k + gamma_k * x_k (reference mode: eta = 0).
 function fit_basic_model(data::PreparedData;
                          settings::OptimizerSettings = OptimizerSettings(),
                          reference_mode::Int = 4,
-                         mode_names = ["pedestrian", "bike", "car"],
+                         mode_names = ["Fuß", "Rad", "ÖV", "MIV"],
                          verify_hessian::Bool = false)
     D = settings.time_divisor
     D > 0 || error("`time_divisor` must be positive.")
@@ -1146,7 +1146,7 @@ function fit_basic_model(fit_configuration_file::AbstractString)
         scan_max = configuration.number_of_demand_zones
         )
     n, zone_ids = detect_zone_block(raw_data, mode_names = configuration.mode_names, scan_max = configuration.number_of_demand_zones)
-    travel_times, demand, distances = load_all_data(raw_data, n; mode_names=configuration.mode_names)
+    travel_times, demand, distances = load_all_data(raw_data, n)
     data = prepare_data(travel_times, demand, distances)
 
     od_demand = vec(sum(data.counts; dims = 2))
@@ -1176,10 +1176,10 @@ Fit the advanced model V_k = zeta_k[g(o)] + zeta_k[g(d)] + gamma_k * x_k.
 expanded to all zones. `ridge` is an L2 penalty on the zone offsets.
 """
 function fit_advanced_model(data::PreparedData, grouping::ZoneGrouping, zone_ids::AbstractVector{<:Integer};
-                            ridge::Float64 = 0.0,
+                            ridge::Real = 0.0,
                             settings::OptimizerSettings = OptimizerSettings(),
                             reference_mode::Int = 4,
-                            mode_names = ["pedestrian", "bike", "car"],
+                            mode_names = ["Fuß", "Rad", "ÖV", "MIV"],
                             compute_vcov::Bool = true,
                             verify_hessian::Bool = false)
     length(grouping.zone_to_group) == data.n_zones ||
@@ -1227,7 +1227,7 @@ function fit_advanced_model(fit_configuration_file::AbstractString)
         scan_max = configuration.number_of_demand_zones
         )
     n, zone_ids = detect_zone_block(raw_data, mode_names = configuration.mode_names, scan_max = configuration.number_of_demand_zones)
-    travel_times, demand, distances = load_all_data(raw_data, n; mode_names=configuration.mode_names)
+    travel_times, demand, distances = load_all_data(raw_data, n)
     data = prepare_data(travel_times, demand, distances)
 
     od_demand = vec(sum(data.counts; dims = 2))
@@ -1891,7 +1891,7 @@ function save_od_residuals_csv(res::VariantAnalysis; out_dir::AbstractString,
                                zone_ids::AbstractVector{<:Integer} =
                                    collect(1:maximum(max.(res.od_residuals.origin,
                                                           res.od_residuals.dest))),
-                               min_demand::Float64 = 0.0)
+                               min_demand::Real = 0.0)
     r = res.od_residuals
     modes = res.fit.mode_names
     header = ["Startzelle", "Zielzelle", "Distanz_m", "Nachfrage",
@@ -1942,7 +1942,7 @@ All pairs are exported up to 50 parameters, otherwise only pairs with |r| > `cor
 function save_correlation_csv(fit::Union{BasicModeChoiceFit,AdvancedModeChoiceFit},
                               variant::AbstractString; out_dir::AbstractString,
                               zone_ids::AbstractVector{<:Integer} = _default_zone_ids(fit),
-                              corr_export_min::Float64 = 0.5)
+                              corr_export_min::Real = 0.5)
     names = fit.inference.names
     C = fit.curvature.correlation
     n = length(names)
@@ -2027,7 +2027,7 @@ written for documentation; it is not stored in the fits.
 """
 function save_modellvergleich_csv(results::AbstractVector{VariantAnalysis};
                                   out_dir::AbstractString,
-                                  time_divisor::Float64 = OptimizerSettings().time_divisor)
+                                  time_divisor::Real = OptimizerSettings().time_divisor)
     isempty(results) && error("No results to compare.")
     modes = results[1].fit.mode_names
     ordered = sort(results; by = r -> r.fit.metrics.nll_per_person)
@@ -2108,7 +2108,7 @@ Otherwise the keys are zone pairs already.
 """
 function build_travel_time_matrix(travel_times_path, rows_columns_path, spread_sheet_path;
                                   nn_to_zone_path = nothing,
-                                  mode_id_mapping = Dict(1 => "pedestrian", 2 => "bike", 3 => "car"))
+                                  mode_id_mapping = Dict(1 => "Fuß", 2 => "Rad", 3 => "ÖV", 4 => "MIV"))
     @info "Building travel time matrix."
     raw_tt = JSON.parsefile(travel_times_path)
     travel_times = Dict(_parse_pair(k) => Dict(parse(Int, i) => l for (i, l) in v)
