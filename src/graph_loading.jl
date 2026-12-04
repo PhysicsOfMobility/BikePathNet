@@ -106,11 +106,30 @@ function parse_node!(reader, keys)
     node_dict = parse_data_dict!(reader, keys)
 
     intersection_dict = Dict(:large => 0, :medium => 1, :small => 2)
+    layer_dict = Dict(:walk => (true, false, false), :bike => (false, true, false), :public_transport => (false, false, true))
+
     intersection_size = Symbol(get(node_dict, "intersection_size", "small"))
     intersection_size = intersection_dict[intersection_size]
+    layer = Symbol(get(node_dict, "layer", "bike"))
+    (walk, bike, public_transport) = layer_dict[layer]
+    cost = parse_cost(get(node_dict, "cost", "(0.0, 0.0, 0.0)"))
+    cost_bike_sharing = parse_cost(get(node_dict, "cost_bike_sharing", "(0.0, 0.0, 0.0)"))
+
     node = Node(
         id=id,
         size=intersection_size,
+        size_exinf=intersection_size,
+        bike_sharing=parse(Int, get(node_dict, "bike_sharing_station", "0")),
+        bike_sharing_exinf=parse(Int, get(node_dict, "bike_sharing_station", "0")),
+        blocked=parsebool(get(node_dict, "blocked", "false")),
+        walk=walk,
+        bike=bike,
+        public_transport=public_transport,
+        built_from_scratch=parsebool(get(node_dict, "from_scratch", "false")),
+        cost=cost,
+        cost_bike_sharing=cost_bike_sharing,
+        seg_id=parse(Int, get(node_dict, "seg_id", "0")),
+        edited=false,
     )
     geom = (
         lon=parse(Float64, node_dict["x"]),
@@ -157,6 +176,11 @@ function parse_edge!(reader, keys)
         bike_path_quality=2,
         built_from_scratch=parsebool(get(edge_dict, "from_scratch", "false")),
         speed_limit=parse(Int, get(edge_dict, "maxspeed", "50")),
+        walk=parsebool(get(edge_dict, "walk", "false")),
+        bike=parsebool(get(edge_dict, "bike", "true")),
+        car=parsebool(get(edge_dict, "car", "false")),
+        public_transport=parsebool(get(edge_dict, "public_transport", "false")),
+        transfer_time=parsed_transfer_time,
         cost=cost,
         seg_id=parse(Int, get(edge_dict, "seg_id", "0")),
         edited=false,  # This is set to the correct value when preparing for algoritm with config
@@ -191,7 +215,16 @@ end
 """
 Adds the node `node` with geometry `geom` to the graph `g`, possibly overwriting preexisting data.
 """
-unsafe_add_node!(g::SegmentGraph, node::Node, geom) = unsafe_add_node!(g.graph, node, geom)
+function unsafe_add_node!(g::SegmentGraph, node::Node, geom) 
+    unsafe_add_node!(g.graph, node, geom)
+    if haskey(g.segments, node.seg_id)
+        segment = g.segments[node.seg_id]
+        push!(segment.nodes, node.id)
+    else
+        g.segments[node.seg_id] = Segment(node.seg_id, node.cost, 0, [node.id], Tuple{Int,Int}[])
+    end
+end
+ 
 function unsafe_add_node!(g::Graph, node::Node, _)
     g.nodes[node.id] = node
 end
@@ -211,7 +244,7 @@ function unsafe_add_edge!(g::SegmentGraph, edge::Edge, geom)
         push!(segment.edges, (edge.source, edge.destination))
         g.segments[edge.seg_id] = @set segment.length += edge.length
     else
-        g.segments[edge.seg_id] = Segment(edge.seg_id, edge.cost, edge.length, [(edge.source, edge.destination)])
+        g.segments[edge.seg_id] = Segment(edge.seg_id, edge.cost, edge.length, [], [(edge.source, edge.destination)])
     end
 end
 
@@ -232,12 +265,6 @@ function unsafe_add_edge!(g::SpatialGraph, edge::Edge, geom)
     g.edge_geometry[(edge.source, edge.destination)] = geom
 end
 
-function parse_transfer_time(tt_string)
-    valid_json = replace(tt_string, r"(?<!\.)\b\d+\b(?!\.)" => m -> "\"$(m)\"")
-    tp_dict = JSON.parse(valid_json)
-    return Dict(parse(Int, key) => value for (key, value) in tp_dict)
-end
-
 function parse_cost(cost_string)
     cost_string = strip(cost_string)
     if startswith(cost_string, "(") && endswith(cost_string, ")")
@@ -248,6 +275,12 @@ function parse_cost(cost_string)
         cost = parse(Float64, cost_string)
         return (cost, cost, cost)
     end
+end
+
+function parse_transfer_time(tt_string)
+    valid_json = replace(tt_string, r"(?<!\.)\b\d+\b(?!\.)" => m -> "\"$(m)\"")
+    tp_dict = JSON.parse(valid_json)
+    return Dict(parse(Int, key) => value for (key, value) in tp_dict)
 end
 
 parsebool(string) = parse(Bool, lowercase(string))

@@ -115,6 +115,8 @@ include("penalties.jl")
 include("minmodes.jl")
 export PureCyclists, CyclistsLengthNormed
 export TotalTravelTimeEstimation, TotalTravelTimeEstimationCapped, TotalTravelTimeEstimationPerLength, TotalTravelTimeEstimationCappedPerLength, TotalTravelTimeEstimationPerCost, TotalTravelTimeEstimationCappedPerCost
+export TravelTimeBenefits, TravelTimeBenefitsPerCost
+export TravelTimeBenefitsHealthBenefits, TravelTimeAndHealthBenefitsPerCost
 export TotalDetour, TotalDetourPerLength, TotalDetourPerCost
 
 include("shortest_paths.jl")
@@ -124,7 +126,8 @@ export ShortestPathState, build_dynamic_variables, solve_shortest_paths!
 export shortest_paths
 
 include("induced_demand.jl")
-include("loads_on_streets.jl")
+include("loads_on_edges.jl")
+include("loads_on_nodes.jl")
 include("algorithm.jl")
 export core_algorithm, save_core_algorithm_result, load_core_algorithm_result, run_simulation
 

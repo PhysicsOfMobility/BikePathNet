@@ -2,11 +2,35 @@
 Node of a [`Graph`](@ref), [`SegmentGraph`](@ref) or [`SpatialGraph`](@ref)
 which represents an intersection in the street network.
 """
-@kwdef struct Node
+@kwdef mutable struct Node
     "unique id of the node"
     id::Int
     "size/quality of the intersection"
     size::Int
+    "size/quality of the existing intersection"
+    size_exinf::Int
+    "size/quality of the bike sharing station"
+    bike_sharing::Int
+    "size/quality of the existing bike sharing station"
+    bike_sharing_exinf::Int
+    "`true` if no infrastructure can be built at this node"
+    blocked::Bool
+    "`true` if the node is part of the walk layer, `false` otherwise"
+    walk::Bool
+    "`true` if the node is part of the bike layer, `false` otherwise"
+    bike::Bool
+    "`true` if the node is part of the public transport layer, `false` otherwise"
+    public_transport::Bool
+    "`true` if the node is built from scratch, `false` otherwise"
+    built_from_scratch::Bool
+    "cost of building different levels of bike infrastructure at this node, index by quality level + 1"
+    cost::NTuple{3,Float64}
+    "cost of building different levels of bike sharing infrastructure at this node, index by quality level + 1"
+    cost_bike_sharing::NTuple{3,Float64}
+    "id of the segment the edge belongs to (only used with the [`SegmentGraph`](@ref))"
+    seg_id::Int
+    "`true` if this node has already been considered for a bike infrastructure addition/removal, `false` otherwise"
+    edited::Bool
 end
 
 """
@@ -40,7 +64,17 @@ which represents a directed street in the street network.
     built_from_scratch::Bool
     "speed limit along the edge in km/h"
     speed_limit::Int
-    "cost of building different levels of bike infrastructure along this edge, indexd bx quality level + 1"
+    "`true` if people can walk along the edge, `false` otherwise"
+    walk::Bool
+    "`true` if people can cycle along the edge, `false` otherwise"
+    bike::Bool
+    "`true` if people can drive a car along the edge, `false` otherwise"
+    car::Bool
+    "`true` if this edge represents a public transport segment, `false` otherwise"
+    public_transport::Bool
+    "transfer time when transferring to or inside public transport, indexed by destination node id of the edge we turn on"
+    transfer_time::Dict{Int,Float64}
+    "cost of building different levels of bike infrastructure along this edge, index by quality level + 1"
     cost::NTuple{3,Float64}
     "id of the segment the edge belongs to (only used with the [`SegmentGraph`](@ref))"
     seg_id::Int
@@ -54,10 +88,12 @@ Connected run of edges which are supposed to be built together.
 struct Segment
     "unique id of the segment"
     id::Int
-    "cost of building different quality levels of this segment"
+    "cost of building this segment"
     cost::NTuple{3,Float64}
     "physical length of the segment in meters"
     length::Float64
+    "nodes which are part of the segment"
+    nodes::Vector{Int}
     "edges which are part of the segment"
     edges::Vector{Tuple{Int,Int}}
 end

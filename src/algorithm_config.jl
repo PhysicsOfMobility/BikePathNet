@@ -9,15 +9,21 @@ This type collects all the configuration-options for the main algorithm
     use_existing_infrastructure::Bool
     "Additional edges with exisiting infrastructure."
     add_exinf_edges::Dict{Tuple{Int, Int}, Int}
-    "`true` if blocked streets (streets on which no bike path is allowed to be built)
+    "Additional nodes with exisiting infrastructure."
+    add_exinf_nodes::Dict{Int, Tuple{Int, Int}}
+    "`true` if blocked edges (streets on which no bike path is allowed to be built)
     should be preserved, `false` if they should be overwritten."
     use_blocked_infrastructure::Bool
-    "Additional blocked streets."
+    "Additional blocked edges."
     add_blocked_edges::Vector{Tuple{Int, Int}}
-    "`true` if we use assume edges can be built from scratch, `false` otherwise."
+    "Additional blocked nodes."
+    add_blocked_nodes::Vector{Int}
+    "`true` if we use assume edges/nodes can be built from scratch, `false` otherwise."
     built_from_scratch::Bool
     "`true` if edge loads should be saved in the result of the algorithm, `false` otherwise."
     save_edge_loads::Bool
+    "Whether loads should be calculated for `:edges` or `:nodes`."
+    load_domain::Symbol
     "mode by which the algorithm chooses to find the next edge to add/remove (see [`AbstractMinmode`](@ref))."
     minmode::T
     "`true` if only trips with affected load > 0 should be recalculated, `false` if all trips should be recaluclated always."
@@ -53,6 +59,10 @@ deser_minmode(::Val{:TotalTravelTimeEstimationPerLength}, _) = TotalTravelTimeEs
 deser_minmode(::Val{:TotalTravelTimeEstimationCappedPerLength}, _) = TotalTravelTimeEstimationCappedPerLength()
 deser_minmode(::Val{:TotalTravelTimeEstimationPerCost}, _) = TotalTravelTimeEstimationPerCost()
 deser_minmode(::Val{:TotalTravelTimeEstimationCappedPerCost}, _) = TotalTravelTimeEstimationCappedPerCost()
+deser_minmode(::Val{:TravelTimeBenefits}, _) = TravelTimeBenefits()
+deser_minmode(::Val{:TravelTimeBenefitsPerCost}, _) = TravelTimeBenefitsPerCost()
+deser_minmode(::Val{:TravelTimeBenefitsHealthBenefits}, _) = TravelTimeBenefitsHealthBenefits()
+deser_minmode(::Val{:TravelTimeAndHealthBenefitsPerCost}, _) = TravelTimeAndHealthBenefitsPerCost()
 function deser_minmode(::Val{:FixedOrderMinmode}, data)
     if typeof(data["data"]["order"][1]) <: Int
         FixedOrderMinmode(convert(Vector{Int}, data["data"]["order"]))
@@ -68,6 +78,9 @@ function Serde.deser(::Type{Vector{Tuple{Int64, Int64}}}, vector)
 end
 
 function Serde.SerJson.ser_value(::Type{<:AlgorithmConfig}, ::Val{:add_exinf_edges}, val_dict)
+    return Dict(string(k) => v for (k, v) in val_dict)
+end
+function Serde.SerJson.ser_value(::Type{<:AlgorithmConfig}, ::Val{:add_exinf_nodes}, val_dict)
     return Dict(string(k) => v for (k, v) in val_dict)
 end
 

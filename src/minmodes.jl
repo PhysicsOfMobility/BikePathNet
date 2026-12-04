@@ -39,10 +39,22 @@ function init_minmode_state end
 init_minmode_state(alg_conf, shortest_path_states, g::SegmentGraph) = init_minmode_state(alg_conf, shortest_path_states, g.graph)
 
 """
-    path_loads(state::AbstractMinmodeState, shortest_path_state)
+Dispatches on `alg_conf.load_domain`: `:edges` creates the edge based minmode state,
+`:nodes` creates a [`NodeMinmodeState`](@ref) (see `loads_on_nodes.jl`).
+"""
+function init_minmode_state(alg_conf::AlgorithmConfig, shortest_path_states, g::Graph)
+    return _init_minmode_state(Val(alg_conf.load_domain), alg_conf, shortest_path_states, g)
+end
+_init_minmode_state(::Val{:edges}, c, s, g) = init_street_minmode_state(c, s, g)
+_init_minmode_state(::Val{:nodes}, c, s, g) = init_node_minmode_state(c, s, g)
+_init_minmode_state(::Val{D}, _, _, _) where {D} =
+    throw(ArgumentError("load_domain must be :edges or :nodes, got :$D"))
+
+"""
+    path_loads(state::AbstractMinmodeState, shortest_path_state, g)
 
 Given the minmode state `state` and a SOLVED `shortest_path_state`, returns an object which holds
-the loads on the streets caused by the trips in the `shortest_path_state`.
+the loads on the edges caused by the trips in the `shortest_path_state`.
 !!! danger "This function has to be thread-safe"
     Do not mutate any shared object that might be stored in the `state`,
     as this function can be called in parallel for different `shortest_path_state`s.
@@ -65,7 +77,7 @@ struct PureCyclistsState <: AbstractMinmodeState
     individual_loads::Vector{SparseMatrixCSC{Float64,Int64}}
 end
 
-function init_minmode_state(::AlgorithmConfig{PureCyclists}, shortest_path_states, g::Graph)
+function init_street_minmode_state(::AlgorithmConfig{PureCyclists}, shortest_path_states, g::Graph)
     num_nodes = length(shortest_path_states[1].felt_length)
     aggregated_loads = spzeros(num_nodes, num_nodes)
     individual_loads = [spzeros(num_nodes, num_nodes) for _ in shortest_path_states]
@@ -88,7 +100,10 @@ function path_loads(state::PureCyclistsState, shortest_path_state, g::Graph)
             dst = trip.destination
             while dst != trip.origin
                 src = shortest_path_state.predecessor[dst]
-                loads[src, dst] += number_of_users(trip)
+                e = g.edges[(src, dst)]
+                if e.bike
+                    loads[src, dst] += number_of_users(trip)
+                end
                 dst = src
             end
         end
@@ -106,6 +121,8 @@ end
 
 
 # MARK: Structurally similar
+# TODO: these could be refactored to something like
+# struct MinStateWithGraph{AbstractMinmode} <: AbstractMinmodeState
 struct CyclistsLengthNormedState <: AbstractMinmodeState
     aggregated_loads::SparseMatrixCSC{Float64,Int64}
     individual_loads::Vector{SparseMatrixCSC{Float64,Int64}}
@@ -146,27 +163,27 @@ function _weighted_trip_load(_::CyclistsLengthNormedState, trip, _, e::Edge, _, 
     number_of_users(trip) * e.length
 end
 function _weighted_trip_load(_::TotalTravelTimeEstimationState, trip, _, e::Edge, current_utility_penalty, new_utility_penalty)
-    return number_of_users(trip) * e.length * (1 / trip.traveler.speed) * (new_utility_penalty - current_utility_penalty)
+    return number_of_users(trip) * e.length * (1 / trip.traveler.bike_speed) * (new_utility_penalty - current_utility_penalty)
 end
 function _weighted_trip_load(_::TotalTravelTimeEstimationPerLengthState, trip, _, e::Edge, current_utility_penalty, new_utility_penalty)
-    return number_of_users(trip) * e.length * (1 / trip.traveler.speed) * (new_utility_penalty - current_utility_penalty)
+    return number_of_users(trip) * e.length * (1 / trip.traveler.bike_speed) * (new_utility_penalty - current_utility_penalty)
 end
 function _weighted_trip_load(_::TotalTravelTimeEstimationPerCostState, trip, _, e::Edge, current_utility_penalty, new_utility_penalty)
-    return number_of_users(trip) * e.length * (1 / trip.traveler.speed) * (new_utility_penalty - current_utility_penalty)
+    return number_of_users(trip) * e.length * (1 / trip.traveler.bike_speed) * (new_utility_penalty - current_utility_penalty)
 end
 function _weighted_trip_load(_::TotalTravelTimeEstimationCappedState, trip, shortest_path_state, e::Edge, current_utility_penalty, new_utility_penalty)
     e_length_edited = e.built_from_scratch ? Inf : e.length
-    delta_te = 1 / trip.traveler.speed * (e_length_edited * new_utility_penalty - e.length * current_utility_penalty)
+    delta_te = 1 / trip.traveler.bike_speed * (e_length_edited * new_utility_penalty - e.length * current_utility_penalty)
     return number_of_users(trip) * min(delta_te, trip.t_0 - shortest_path_state.felt_length[trip.destination])
 end
 function _weighted_trip_load(_::TotalTravelTimeEstimationCappedPerLengthState, trip, shortest_path_state, e::Edge, current_utility_penalty, new_utility_penalty)
     e_length_edited = e.built_from_scratch ? Inf : e.length
-    delta_te = 1 / trip.traveler.speed * (e_length_edited * new_utility_penalty - e.length * current_utility_penalty)
+    delta_te = 1 / trip.traveler.bike_speed * (e_length_edited * new_utility_penalty - e.length * current_utility_penalty)
     return number_of_users(trip) * min(delta_te, trip.t_0 - shortest_path_state.felt_length[trip.destination])
 end
 function _weighted_trip_load(_::TotalTravelTimeEstimationCappedPerCostState, trip, shortest_path_state, e::Edge, current_utility_penalty, new_utility_penalty)
     e_length_edited = e.built_from_scratch ? Inf : e.length
-    delta_te = 1 / trip.traveler.speed * (e_length_edited * new_utility_penalty - e.length * current_utility_penalty)
+    delta_te = 1 / trip.traveler.bike_speed * (e_length_edited * new_utility_penalty - e.length * current_utility_penalty)
     return number_of_users(trip) * min(delta_te, trip.t_0 - shortest_path_state.felt_length[trip.destination])
 end
 
@@ -198,7 +215,7 @@ const MINMODES_TO_MINSTATES_WITH_GRAPH = Dict(
     TotalTravelTimeEstimationCappedPerCost => TotalTravelTimeEstimationCappedPerCostState,
 )
 
-function init_minmode_state(_::AlgorithmConfig{T}, shortest_path_states, g::Graph) where {T<:MINMODES_WITH_GRAPH}
+function init_street_minmode_state(_::AlgorithmConfig{T}, shortest_path_states, g::Graph) where {T<:MINMODES_WITH_GRAPH}
     num_nodes = length(shortest_path_states[1].felt_length)
     aggregated_loads = spzeros(num_nodes, num_nodes)
     individual_loads = [spzeros(num_nodes, num_nodes) for _ in shortest_path_states]
@@ -220,9 +237,11 @@ function path_loads(state::MINSTATES_WITH_GRAPH, shortest_path_state, _)
             while dst != trip.origin
                 src = shortest_path_state.predecessor[dst]
                 e = state.g.edges[(src, dst)]
-                new_utility_penalty = 1 + slope_penalty(e, trip.traveler) + speed_limit_impact(e, trip.traveler) + bike_infrastructure_change(e, trip.traveler)
-                current_utility_penalty = 1 + slope_penalty(e, trip.traveler) + speed_limit_impact(e, trip.traveler) + bike_infrastructure_impact(e, trip.traveler; check_bp=true)
-                loads[src, dst] += _weighted_trip_load(state, trip, shortest_path_state, e, current_utility_penalty, new_utility_penalty)
+                if e.bike
+                    new_utility_penalty = 1 + slope_penalty(e, trip.traveler) + speed_limit_impact(e, trip.traveler) + bike_infrastructure_change(e, trip.traveler)
+                    current_utility_penalty = 1 + slope_penalty(e, trip.traveler) + speed_limit_impact(e, trip.traveler) + bike_infrastructure_impact(e, trip.traveler; check_bp=true)
+                    loads[src, dst] += _weighted_trip_load(state, trip, shortest_path_state, e, current_utility_penalty, new_utility_penalty)
+                end
                 dst = src
             end
         end
@@ -274,7 +293,7 @@ const MINMODES_TO_MINSTATES_TOTAL_DETOUR = Dict(
     TotalDetourPerCost => TotalDetourPerCostState,
 )
 
-function init_minmode_state(alg_conf::AlgorithmConfig{T}, shortest_path_states, g::Graph) where {T<:MINMODES_TOTAL_DETOUR}
+function init_street_minmode_state(alg_conf::AlgorithmConfig{T}, shortest_path_states, g::Graph) where {T<:MINMODES_TOTAL_DETOUR}
     num_nodes = length(shortest_path_states[1].felt_length)
     aggregated_detours = spzeros(num_nodes, num_nodes)
     individual_detours = [spzeros(num_nodes, num_nodes) for _ in shortest_path_states]
@@ -313,8 +332,8 @@ function editable_elements(g::Graph)
 end
 
 # if we need to recalculate some paths for the TotalDetour minmode
-function can_state_change_for_min_total_detour(shortest_path_state, current_edge_iter, algorithm_config)
-    if algorithm_config.buildup
+function can_state_route_change_for_min_total_detour(shortest_path_state, current_edge_iter, algorithm_config)
+    if algorithm_config.buildup || !algorithm_config.check_load
         return true
     else
         # if any current edge is part of any trip, we need to recalculate
@@ -344,7 +363,7 @@ function path_loads(state::MINSTATES_TOTAL_DETOUR, shortest_path_state, _)
 
     # for each editable element: edit, solve, calculate detour, edit back
     for element in editable_elements(g_new)
-        if can_state_change_for_min_total_detour(shortest_path_state, to_edge_iter(element, g_new), state.algorithm_config)
+        if can_state_route_change_for_min_total_detour(shortest_path_state, to_edge_iter(element, g_new), state.algorithm_config)
             num_elem = 0  # to evenly distribute the detour across all edges in segment
 
             # edit all edges in current element
@@ -381,14 +400,13 @@ function set_path_loads!(state::MINSTATES_TOTAL_DETOUR, path_id, path_detours)
     return state
 end
 
-# MARK: FixedOrderMinmodeState
 struct FixedOrderMinmodeState{T} <: AbstractMinmodeState
     aggregated_loads::SparseMatrixCSC{Float64,Int64}
     individual_loads::Vector{SparseMatrixCSC{Float64,Int64}}
     order::Vector{T}
 end
 
-function init_minmode_state(algorithm_config::AlgorithmConfig{FixedOrderMinmode{T}}, shortest_path_states, g::Graph) where T
+function init_street_minmode_state(algorithm_config::AlgorithmConfig{FixedOrderMinmode{T}}, shortest_path_states, g::Graph) where T
     num_nodes = length(shortest_path_states[1].felt_length)
     aggregated_loads = spzeros(num_nodes, num_nodes)
     individual_loads = [spzeros(num_nodes, num_nodes) for _ in shortest_path_states]
@@ -410,7 +428,10 @@ function path_loads(state::FixedOrderMinmodeState, shortest_path_state, g::Graph
         dst = trip.destination
         while dst != trip.origin
             src = shortest_path_state.predecessor[dst]
-            loads[src, dst] += number_of_users(trip)
+            e = g.edges[(src, dst)]
+            if e.bike
+                loads[src, dst] += number_of_users(trip)
+            end
             dst = src
         end
     end

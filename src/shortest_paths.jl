@@ -282,8 +282,13 @@ function build_dynamic_variables(state)
 
     n_nodes = length(state.felt_length)
     visited = zeros(Bool, n_nodes)
+    in_pt = zeros(Bool, n_nodes)
+    left_pt = zeros(Bool, n_nodes)
+    used_pt = zeros(Bool, n_nodes)
+    in_bs = zeros(Bool, n_nodes)
+    used_bs = zeros(Bool, n_nodes)
 
-    return queue, visited
+    return queue, visited, in_pt, left_pt, used_pt, in_bs, used_bs
 end
 
 """
@@ -321,7 +326,7 @@ Solves the [`ShortestPathState`](@ref) in `state` on graph `g` using the Dijkstr
 Needs to be provided with the `queue` and `visited`.
 (See [`build_dynamic_variables`](@ref).)
 """
-function solve_shortest_paths!(state::ShortestPathState, queue, visited, g)
+function solve_shortest_paths!(state::ShortestPathState, queue, visited, in_pt, left_pt, used_pt, in_bs, used_bs, g)
     num_dests_found = 0
 
     while !isempty(queue)
@@ -341,13 +346,35 @@ function solve_shortest_paths!(state::ShortestPathState, queue, visited, g)
             current_edge = edges(g)[(u, v)]
             current_node = nodes(g)[v]
             
-            utility_factor = 1 + slope_penalty(current_edge, state.traveler) + speed_limit_impact(current_edge, state.traveler) + bike_infrastructure_impact(current_edge, state.traveler; check_bp=true)
-            time_penalty = intersection_impact(current_node, state.traveler)
+            edge_speed = speed(state.traveler, current_edge, left_pt[u])
+            utility_factor = (current_edge.public_transport | current_edge.walk) ? 1 : (1 + slope_penalty(current_edge, state.traveler) + speed_limit_impact(current_edge, state.traveler) + bike_infrastructure_impact(current_edge, state.traveler; check_bp=true))
 
-            tentative_felt_length = state.felt_length[u] + ((weight(current_edge) * utility_factor) / state.traveler.speed) + time_penalty
+            ip = intersection_impact(current_node, state.traveler)
+            bs = bike_sharing_impact(current_node, state.traveler, in_bs[u])
+            pt = (current_edge.public_transport && left_pt[u]) ? Inf : 0.0
+            tt = transfer_time(current_edge, state.traveler, state.predecessor[u])
+            time_penalty = ip + bs + pt + tt
+
+            tentative_felt_length = state.felt_length[u] + ((weight(current_edge) * utility_factor) / edge_speed) + time_penalty
             if tentative_felt_length < state.felt_length[v]
                 state.felt_length[v] = tentative_felt_length
+                
+                in_pt[v] = current_node.public_transport
 
+                if in_pt[u] && !in_pt[v]
+                    left_pt[v] = true
+                else
+                    left_pt[v] = left_pt[u]
+                end
+                used_pt[v] = left_pt[v]
+
+                if state.traveler.bike_sharing && current_node.bike
+                    in_bs[v] = true
+                    used_bs[v] = true
+                else
+                    used_bs[v] = used_bs[u]
+                end
+                
                 state.predecessor[v] = u
                 # dispatch reasons
                 aggregate_dijkstra_step!(state.data_aggregator, state, current_edge, current_node)
@@ -357,6 +384,23 @@ function solve_shortest_paths!(state::ShortestPathState, queue, visited, g)
         end
         visited[u] = true
     end
+
+    # check if public transport and bike sharing users actually used the corresponding modes of transport.
+    if state.traveler.public_transport
+        for u in state.destinations
+            if !used_pt[u]
+                state.felt_length[u] = -1.0
+            end
+        end
+    end
+    if state.traveler.bike_sharing
+        for u in state.destinations
+            if !used_bs[u]
+                state.felt_length[u] = -1.0
+            end
+        end
+    end
+
     return state
 end
 
@@ -435,8 +479,7 @@ function relative_utility_logterm(trip::VariableTrip, t::Float64)
     # Check this first: baseline t_0 may be Inf or a sentinel.
     logw0 == -Inf && return -Inf
 
-    isnan(t) &&
-        throw(DomainError(t, "Travel time must not be NaN"))
+    isnan(t) && throw(DomainError(t, "Travel time must not be NaN"))
 
     # Unavailable current modes contribute zero to the sum.
     mode_available(t) || return -Inf
@@ -449,11 +492,7 @@ function relative_utility_logterm(trip::VariableTrip, t::Float64)
 
     change = trip.beta * (t - trip.t_0)
 
-    isfinite(change) ||
-        throw(DomainError(
-            change,
-            "Nonfinite beta*(t - t_0) for trip $(trip.id)",
-        ))
+    isfinite(change) || throw(DomainError(change, "Nonfinite beta*(t - t_0) for trip $(trip.id)"))
 
     return logw0 + change
 end
@@ -514,20 +553,20 @@ Nonfinite model parameters and arithmetic overflow are errors, not
 unavailable modes.
 """
 function mode_logweight(trip::VariableTrip, t::Float64)
-    isfinite(trip.eta) || throw(DomainError(trip.eta, "eta must be finite"))
-    isfinite(trip.beta) || throw(DomainError(trip.beta, "beta must be finite"))
-    isnan(t) && throw(DomainError(t, "Travel time must not be NaN"))
+    isfinite(trip.eta) ||
+        throw(DomainError(trip.eta, "eta must be finite"))
+
+    isfinite(trip.beta) ||
+        throw(DomainError(trip.beta, "beta must be finite"))
+
+    isnan(t) &&
+        throw(DomainError(t, "Travel time must not be NaN"))
 
     mode_available(t) || return -Inf
 
     v = trip.eta + trip.beta * t
 
-    isfinite(v) ||
-        throw(DomainError(
-            v,
-            "Nonfinite eta + beta*t for trip $(trip.id); " *
-            "check parameter magnitudes and travel-time units",
-        ))
+    isfinite(v) || throw(DomainError(v, "Nonfinite eta + beta*t for trip $(trip.id); check parameter magnitudes and travel-time units"))
 
     return v
 end
@@ -540,7 +579,8 @@ function set_trip_weight!(states, trips_od_to_state_idxs_mapping)
     states[1].trips isa AbstractVector{VariableTrip} || return states
 
     for (od, indices) in trips_od_to_state_idxs_mapping
-        isempty(indices) && throw(ArgumentError("Empty state mapping for OD $od"))
+        isempty(indices) &&
+            throw(ArgumentError("Empty state mapping for OD $od"))
 
         logweights = Vector{Float64}(undef, length(indices))
 
@@ -596,6 +636,7 @@ function real_distance_traveled_on(state, street_type=:all)
     sum(demand_weighted_distance(number_of_users(trip), real_distances[trip.destination]) for trip in state.trips)
 end
 
+
 """
 Get the number of users which had to travel on the street at some point of their journey in the solved `state`.
 Assumes that `state.data_aggregator` is an [`EverythingAggregator`](@ref).
@@ -607,6 +648,36 @@ end
 
 "Returns the length of an edge, with the caveat that edited edges built from scratch have a length of `Inf`."
 weight(edge) = edge.edited && edge.built_from_scratch ? Inf : edge.length
+
+"""
+Returns the speed of the given traveler along the given edge, checks if traveler has left public transport or not.
+"""
+function speed(traveler, edge, left_pt)
+    if edge.public_transport
+        return traveler.public_transport ? 1.0 : 0.0
+    elseif edge.bike && left_pt
+        if traveler.post_pt_bike
+            return traveler.bike_speed
+        elseif edge.walk
+            return traveler.walk_speed
+        else
+            return 0.0
+        end
+    elseif edge.bike && !left_pt
+        if traveler.pre_pt_bike
+            return traveler.bike_speed
+        elseif edge.walk
+            return traveler.walk_speed
+        else
+            return 0.0
+        end
+    elseif edge.car && traveler.car
+        return traveler.car_speed
+    else
+        return traveler.walk_speed
+    end
+end
+
 
 """
 Creates a vector of solved shortest path states from a graph `g` and a dictionary of `trips`,
@@ -622,7 +693,7 @@ function create_shortest_path_states(g, trips::Dict{Int,Vector{T}}; aggregator=E
             push!(shortest_path_states, ShortestPathState(g, same_traveler_trips, aggregator=aggregator))
             for (trip_idx, trip) in enumerate(shortest_path_states[sps_idx].trips)
                 if !haskey(od_to_state_idxs_mapping, (origin, trip.destination))
-                    od_to_state_idxs_mapping[(origin, trip.destination)] = Int[]
+                    od_to_state_idxs_mapping[(origin, trip.destination)] = Tuple{Int,Int}[]
                 end
                 push!(od_to_state_idxs_mapping[(origin, trip.destination)], (sps_idx, trip_idx))
             end

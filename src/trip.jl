@@ -18,7 +18,7 @@ struct Trip
 end
 
 number_of_users(t::Trip) = t.number_of_users
-trip_utility(trip::Trip, shortest_path_state) = -trip.number_of_users * shortest_path_state.felt_length[trip.destination]
+trip_utility(trip::Trip, shortest_path_state) = -demand_weighted_distance(number_of_users(trip), shortest_path_state.felt_length[trip.destination])
 trip_max_penalty(trip, shortest_path_state) = (trip.t_0 - shortest_path_state.felt_length[trip.destination]) / shortest_path_state.felt_length[trip.destination]
 
 """
@@ -60,7 +60,7 @@ reference_log_share(t::VariableTrip) = t.log_p_0 - t.log_p_0_norm
 Number of users taking the trip `trip` given the current trip weights and norm.
 """
 @inline function number_of_users(t::VariableTrip)
-    return t.total_number_of_users * exp(current_log_share(t))
+    return t.traveler.fraction * t.total_number_of_users * exp(current_log_share(t))
 end
 
 """
@@ -102,7 +102,7 @@ function parse_trips(path::String)
     return demand_json
 end
 function parse_trips(path::String, travelers::Vector{Traveler}, ::Type{Trip})
-    @assert length(unique(t.id for t in travelers)) == length(travelers) "all travelers must have unique ids"
+    @assert length(unique(c.id for c in travelers)) == length(travelers) "all travelers must have unique ids"
 
     demand_json = JSON.parsefile(path)
     demand_json = Dict(_parse_pair(k) => Dict(parse(Int, i) => l for (i, l) in v) for (k, v) in demand_json)
@@ -110,7 +110,7 @@ function parse_trips(path::String, travelers::Vector{Traveler}, ::Type{Trip})
     return demand_json
 end
 function parse_trips(path::String, travelers::Vector{Traveler}, ::Type{VariableTrip})
-    @assert length(unique(t.id for t in travelers)) == length(travelers) "all travelers must have unique ids"
+    @assert length(unique(c.id for c in travelers)) == length(travelers) "all travelers must have unique ids"
 
     demand_json = JSON.parsefile(path)
     demand_json = Dict(_parse_pair(k) => v for (k, v) in demand_json)
