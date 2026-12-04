@@ -12,6 +12,8 @@ traveler_types = 4 # walk, bike, PT, car
 reference_mode = 4 # car
 mode_id_mapping = Dict(1 => "Fuß", 2 => "Rad", 3 => "ÖV", 4 => "MIV")
 
+demand_zones = 617
+
 beta_len = -0.074
 
 params = Dict()
@@ -81,44 +83,68 @@ for i in 1:traveler_types
 end
 
 config = BikePathNet.AlgorithmConfig(
-            buildup=false,
-            use_existing_infrastructure=true,
-            add_exinf_edges=Dict((-1, -1) => 0),
-            add_exinf_nodes=Dict(-1 => (0, 0)),
-            use_blocked_infrastructure=true,
-            add_blocked_edges=[(-1, -1)],
-            add_blocked_nodes=[-1],
-            built_from_scratch=false,
-            save_edge_loads=false,
-            load_domain=:edges,
-            minmode=BikePathNet.PureCyclists(),
-            check_load=true,
-            reference_mode=4,
-        )
+    buildup=false,
+    use_existing_infrastructure=true,
+    add_exinf_edges=Dict((-1, -1) => 0),
+    add_exinf_nodes=Dict(-1 => (0, 0)),
+    use_blocked_infrastructure=true,
+    add_blocked_edges=[(-1, -1)],
+    add_blocked_nodes=[-1],
+    built_from_scratch=false,
+    save_edge_loads=false,
+    load_domain=:edges,
+    minmode=BikePathNet.PureCyclists(),
+    check_load=true,
+    reference_mode=4,
+    )
 experiment = BikePathNet.Experiment(
-        save=save,
-        city_name=city,
-        algorithm_config=config,
-        travelers=travelers,
-        trip_type=BikePathNet.Trip,
-        graph_type=BikePathNet.Graph,
-        graph_file=["input", save, "$(save)_complete.graphml"],
-        trips_file=["raw", save, "$(save)_base_demand_for_fit.json"],
-        output_file=["raw", save, "$(save)_base_travel_times.json"],
-        log_file=["logs", "$(save)_mode_choice_fit.log"],
+    save=save,
+    city_name=city,
+    algorithm_config=config,
+    travelers=travelers,
+    trip_type=BikePathNet.Trip,
+    graph_type=BikePathNet.Graph,
+    graph_file=["input", save, "$(save)_complete.graphml"],
+    trips_file=["raw", save, "$(save)_base_demand_for_fit.json"],
+    output_file=["raw", save, "$(save)_base_travel_times.json"],
+    log_file=["logs", "$(save)_mode_choice_fit.log"],
     )
 
 base_time_experiment_file = datadir("raw", save, "$(save)_base_times_params.json")
 BikePathNet.save_experiment(base_time_experiment_file, experiment)
-BikePathNet.calculate_base_times(base_time_experiment_file)
-
-travel_time_sheets = ["raw", save, "$(save)_Reisezeitmatrizen.xlsx"]
-BikePathNet.build_travel_time_matrix(
+#BikePathNet.calculate_base_times(base_time_experiment_file)
+base_travel_time_sheets = ["raw", save, "$(save)_Reisezeitmatrizen.xlsx"]
+"""BikePathNet.build_travel_time_matrix(
     datadir(experiment.output_file...), 
     datadir("raw", save, "$(save)_demand_rows_columns.json"),
-    datadir(travel_time_sheets...);
+    datadir(base_travel_time_sheets...);
     mode_id_mapping = mode_id_mapping,
+    )"""
+
+opt_experiment = BikePathNet.Experiment(
+    save=save,
+    city_name=city,
+    algorithm_config=config,
+    travelers=travelers,
+    trip_type=BikePathNet.Trip,
+    graph_type=BikePathNet.Graph,
+    graph_file=["input", save, "$(save)_complete.graphml"],
+    trips_file=["raw", save, "$(save)_base_demand_for_fit.json"],
+    output_file=["raw", save, "$(save)_opt_travel_times.json"],
+    log_file=["logs", "$(save)_mode_choice_fit.log"],
     )
+
+opt_time_experiment_file = datadir("input", save, "$(save)_optimal_times_params.json")
+BikePathNet.save_experiment(opt_time_experiment_file, opt_experiment)
+#BikePathNet.calculate_optimal_times(opt_time_experiment_file)
+opt_travel_time_sheets = ["raw", save, "$(save)_Reisezeitmatrizen_optimal.xlsx"]
+"""BikePathNet.build_travel_time_matrix(
+    datadir(opt_experiment.output_file...), 
+    datadir("raw", save, "$(save)_demand_rows_columns.json"),
+    datadir(opt_travel_time_sheets...);
+    mode_id_mapping = mode_id_mapping,
+    )"""
+
 
 demand_sheets = datadir("raw", save, "$(save)_Nachfragematrizen.xlsx")
 distance_sheets = datadir("raw", save, "$(save)_Distanzmatrizen.xlsx")
@@ -132,8 +158,8 @@ fit_configuration = FitConfiguration(
     compute_analysis_report=false,
     compute_vcov=true,
     verify_hessian=false,
-    number_of_demand_zones=617,
-    travel_time_file=travel_time_sheets,
+    number_of_demand_zones=demand_zones,
+    travel_time_file=base_travel_time_sheets,
     demand_file=["raw", save, "$(save)_Nachfragematrizen.xlsx"],
     distances_file=["raw", save, "$(save)_Distanzmatrizen.xlsx"],
     output_dir=["raw", save],
@@ -142,52 +168,14 @@ fit_configuration = FitConfiguration(
 )
 fit_configuration_file = datadir("raw", save, "$(save)_fit_params.json")
 BikePathNet.save_fit_configuration(fit_configuration_file, fit_configuration)
+fit_results_basic = BikePathNet.fit_basic_model(fit_configuration_file)
 fit_results = BikePathNet.fit_advanced_model(fit_configuration_file)
+
+basic_mode_choice_parameter_file = datadir("raw", save, "$(save)_basic_mode_choice_parameter.json")
+BikePathNet.save_mode_choice_parameters(basic_mode_choice_parameter_file, fit_results_basic.parameters)
 
 mode_choice_parameter_file = datadir("raw", save, "$(save)_advanced_mode_choice_parameter.json")
 BikePathNet.save_mode_choice_parameters(mode_choice_parameter_file, fit_results.parameters)
 
 variable_demand_file = datadir("input", save, "$(save)_demand.json")
-BikePathNet.build_variable_demand(mode_choice_parameter_file, datadir(experiment.trips_file...), variable_demand_file; mode_choice_model=BikePathNet.AdvancedModeChoiceParameters)
-
-"""
-reference_mode = 4
-demand_zones = 623
-ridge = 1e-5
-ridge_str = @sprintf "%.0E" ridge
-
-od_traveltime_base, zone_mapping = load_matrices(datadir("raw", "aura", "Reisezeitmatrizen.xlsx"); N=demand_zones, zone_mapping=true)   # N x N x K, -1 marks an unavailable mode
-od_traveltime_optimal = load_matrices(datadir("raw", "aura", "Reisezeitmatrizen_optimal.xlsx"); N=demand_zones)
-od_modeshare  = load_matrices(datadir("raw", "aura", "Nachfragematrizen.xlsx"); N=demand_zones)  # N x N x K, absolute trip counts
-od_modeshare_normed = od_modeshare ./ sum(od_modeshare, dims=3)
-mask = [i != j for i in axes(od_modeshare_normed, 1), j in axes(od_modeshare_normed, 2)]   # N×N Bool-Matrix
-od_modeshare_normed = od_modeshare_normed .* mask       # broadcastet über dims=3 
-replace!(od_modeshare_normed, NaN => 0.0)                       
-od_distances  = load_matrices(datadir("raw", "aura", "Distanzmatrizen.xlsx"); N=demand_zones) 
-
-pred_base = BikePathNet.predict_mode_shares(fit_results.parameters, od_traveltime_base)
-replace!(pred_base, NaN => 0.0)
-absolute_mode_share_pred_base = sum(od_modeshare, dims=3) .* pred_base
-total_mode_share_pred_base = vec(sum(absolute_mode_share_pred_base, dims=1:2)) / sum(absolute_mode_share_pred_base)
-
-pred_optimal = BikePathNet.predict_mode_shares(fit_results.parameters, od_traveltime_optimal)
-replace!(pred_optimal, NaN => 0.0)
-absolute_mode_share_pred_optimal = sum(od_modeshare, dims=3) .* pred_optimal
-total_mode_share_pred_optimal = vec(sum(absolute_mode_share_pred_optimal, dims=1:2)) / sum(absolute_mode_share_pred_optimal)
-
-keep_all = vec(od_traveltime_base) .> -1
-clims = extrema(vec(od_distances)[keep_all] / 1000)
-mlim = maximum(vec(od_modeshare)[keep_all])
-
-total_size = length(vec(od_traveltime_base[:, :, 1])[vec(od_traveltime_base[:, :, 1]) .> -1])
-sample_size = 60_000
-sample_size_str = @sprintf "%.1E" sample_size
-
-fig_fit_quality_sample = parity_grid(pred_base, od_modeshare_normed, od_modeshare, od_distances, od_traveltime_base; n_points=sample_size, crange=clims, smax=mlim, fig_label="Observed vs. Predicted \n$(sample_size) out of $(total_size) od-pairs")
-save(plotsdir("scatter_obs_pred_absolute_advanced_subsample_$(sample_size_str)_ridge_$(ridge_str).png"), fig_fit_quality_sample; px_per_unit=2)
-fig_fit_quality = parity_grid(pred_base, od_modeshare_normed, od_modeshare, od_distances, od_traveltime_base; crange=clims, smax=mlim, fig_label="Observed vs. Predicted \n $(total_size) od-pairs")
-save(plotsdir("scatter_obs_pred_absolute_advanced_ridge_$(ridge_str).png"), fig_fit_quality; px_per_unit=2)
-
-fig_prediction = base_vs_optimal_prediction_total(total_mode_share_pred_base, total_mode_share_pred_optimal; xlabel="Mode", ylabel="Total share", xtick_labels=["walk", "bike", "PT", "car"], fig_label="Base time vs. Optimal time prediction \n ridge = $(ridge_str), $(total_size) od-pairs")
-save(plotsdir("scatter_base_v_optimal_time_prediction_total.png"), fig_prediction; px_per_unit=2)
-#""";
+#BikePathNet.build_variable_demand(mode_choice_parameter_file, datadir(experiment.trips_file...), variable_demand_file; mode_choice_model=BikePathNet.AdvancedModeChoiceParameters)
