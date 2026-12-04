@@ -110,6 +110,7 @@ function calculate_optimal_comparison_state(g, trips, algo_config, traveler_type
             fraction=t.fraction,
             bike_speed=t.bike_speed,
             walk_speed=t.walk_speed,
+            car_speed=t.car_speed,
             pre_pt_bike=t.pre_pt_bike,
             post_pt_bike=t.post_pt_bike,
             car_traffic_impact=t.car_traffic_impact,
@@ -121,6 +122,7 @@ function calculate_optimal_comparison_state(g, trips, algo_config, traveler_type
             bike_sharing_end=Dict([(k, 0.0) for k in keys(t.bike_sharing_end)]),
             bike=t.bike,
             bike_sharing=t.bike_sharing,
+            car=t.car,
             public_transport=t.public_transport,
         )
         )
@@ -143,6 +145,7 @@ the bike paths are ignored.
 """
 function calculate_optimal_comparison_state(experiment_file::String)
     experiment_config, _ = load_comparison_params(experiment_file)
+    algorithm_config = experiment_config.algorithm_config
 
     if !isnothing(log_file(experiment_config))
         mkpath(dirname(log_file(experiment_config)))
@@ -152,15 +155,11 @@ function calculate_optimal_comparison_state(experiment_file::String)
     end
 
     g = load_graph(graph_file(experiment_config), experiment_config.graph_type)
-    if experiment_config.algorithm_config.load_domain == :edges
-        @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) ($(count(!e.blocked for (_, e) in edges(g))) editable) edges."
-    elseif experiment_config.algorithm_config.load_domain == :nodes
-        @info "Loaded graph ($(typeof(g))) with $(nv(g)) ($(count(!n.blocked for (_, n) in nodes(g))) editable) nodes and $(ne(g)) edges."
-    end
+    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) edges."
     trips = load_trips(trips_file(experiment_config), experiment_config.travelers, experiment_config.trip_type)
     @info "Loaded $(sum([length(trip_vector) for trip_vector in values(trips)])) unique trips ($(typeof(first(values(trips))[1]))) between $(length(unique([station for trip_vector in values(trips) for trip in trip_vector for station in [trip.origin, trip.destination]]))) stations."
 
-    result = calculate_optimal_comparison_state(g, trips, experiment_config.algorithm_config, [t.id for t in experiment_config.travelers])
+    result = calculate_optimal_comparison_state(g, trips, algorithm_config, [t.id for t in experiment_config.travelers])
 
     save_comparison_state_result(output_file(experiment_config), result)
 
@@ -204,6 +203,7 @@ the bike paths are ignored.
 """
 function calculate_base_comparison_state(experiment_file::String)
     experiment_config, _ = load_comparison_params(experiment_file)
+    algorithm_config = experiment_config.algorithm_config
 
     if !isnothing(log_file(experiment_config))
         mkpath(dirname(log_file(experiment_config)))
@@ -213,15 +213,11 @@ function calculate_base_comparison_state(experiment_file::String)
     end
 
     g = load_graph(graph_file(experiment_config), experiment_config.graph_type)
-    if experiment_config.algorithm_config.load_domain == :edges
-        @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) ($(count(!e.blocked for (_, e) in edges(g))) editable) edges."
-    elseif experiment_config.algorithm_config.load_domain == :nodes
-        @info "Loaded graph ($(typeof(g))) with $(nv(g)) ($(count(!n.blocked for (_, n) in nodes(g))) editable) nodes and $(ne(g)) edges."
-    end
+    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) edges."
     trips = load_trips(trips_file(experiment_config), experiment_config.travelers, experiment_config.trip_type)
     @info "Loaded $(sum([length(trip_vector) for trip_vector in values(trips)])) unique trips ($(typeof(first(values(trips))[1]))) between $(length(unique([station for trip_vector in values(trips) for trip in trip_vector for station in [trip.origin, trip.destination]]))) stations."
 
-    result = calculate_base_comparison_state(g, trips, experiment_config.algorithm_config, [t.id for t in experiment_config.travelers])
+    result = calculate_base_comparison_state(g, trips, algorithm_config, [t.id for t in experiment_config.travelers])
 
     save_comparison_state_result(output_file(experiment_config), result)
 
@@ -235,6 +231,7 @@ and writing it to `output_file(experiment)`. The file is loaded with [`load_comp
 """
 function calculate_comparison_state(experiment_file::String)
     experiment_config, edge_infra, node_infra = load_comparison_params(experiment_file)
+    algorithm_config = experiment_config.algorithm_config
 
     if !isnothing(log_file(experiment_config))
         mkpath(dirname(log_file(experiment_config)))
@@ -244,17 +241,13 @@ function calculate_comparison_state(experiment_file::String)
     end
 
     g = load_graph(graph_file(experiment_config), experiment_config.graph_type)
-    if experiment_config.algorithm_config.load_domain == :edges
-        @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) ($(count(!e.blocked for (_, e) in edges(g))) editable) edges."
-    elseif experiment_config.algorithm_config.load_domain == :nodes
-        @info "Loaded graph ($(typeof(g))) with $(nv(g)) ($(count(!n.blocked for (_, n) in nodes(g))) editable) nodes and $(ne(g)) edges."
-    end
+    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) edges."
     trips = load_trips(trips_file(experiment_config), experiment_config.travelers, experiment_config.trip_type)
     @info "Loaded $(sum([length(trip_vector) for trip_vector in values(trips)])) unique trips ($(typeof(first(values(trips))[1]))) between $(length(unique([station for trip_vector in values(trips) for trip in trip_vector for station in [trip.origin, trip.destination]]))) stations."
 
     start_time = now()
     @info "Calculating comparison state."
-    result = calculate_comparison_state(g, trips, experiment_config.algorithm_config, edge_infra, node_infra, [t.id for t in experiment_config.travelers])
+    result = calculate_comparison_state(g, trips, algorithm_config, edge_infra, node_infra, [t.id for t in experiment_config.travelers])
     @info "Finished comparison state after $(canonicalize(round(now()-start_time, Dates.Second(1))))."
 
     save_comparison_state_result(output_file(experiment_config), result)
@@ -383,15 +376,7 @@ function calculate_base_times(experiment_file)
     end
 
     g = load_graph(graph_file(experiment_config), experiment_config.graph_type)
-
-    (ex_inf_perc, total_len, nbr_of_edges) = ex_inf_percentage(g)
-    @info "Total bike network length: $nbr_of_edges edges with $total_len km and $(ex_inf_perc*100)% ex inf."
-
-    if algorithm_config.load_domain == :edges
-        @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) ($(count(!e.blocked for (_, e) in edges(g))) editable) edges."
-    elseif algorithm_config.load_domain == :nodes
-        @info "Loaded graph ($(typeof(g))) with $(nv(g)) ($(count(!n.blocked for (_, n) in nodes(g))) editable) nodes and $(ne(g)) edges."
-    end
+    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) edges."
     trips = load_trips(trips_file(experiment_config), experiment_config.travelers, experiment_config.trip_type)
     @info "Loaded $(sum([length(trip_vector) for trip_vector in values(trips)])) unique trips ($(typeof(first(values(trips))[1]))) between $(length(unique([station for trip_vector in values(trips) for trip in trip_vector for station in [trip.origin, trip.destination]]))) stations."
 
@@ -411,6 +396,8 @@ end
 
 function calculate_optimal_times(experiment_file)
     experiment_config = load_experiment(experiment_file)
+    algorithm_config = experiment_config.algorithm_config
+
     optimal_config = AlgorithmConfig(
         buildup=false,
         use_existing_infrastructure=false,
@@ -421,10 +408,10 @@ function calculate_optimal_times(experiment_file)
         add_blocked_nodes=[-1],
         built_from_scratch=false,
         save_edge_loads=false,
-        load_domain=experiment_config.algorithm_config.load_domain,
+        load_domain=algorithm_config.load_domain,
         minmode=PureCyclists(),
-        check_load=algo_config.check_load,
-        reference_mode=experiment_config.algorithm_config.reference_mode,
+        check_load=algorithm_config.check_load,
+        reference_mode=algorithm_config.reference_mode,
     )
 
     if !isnothing(log_file(experiment_config))
@@ -436,11 +423,7 @@ function calculate_optimal_times(experiment_file)
 
     g = load_graph(graph_file(experiment_config), experiment_config.graph_type)
     prepare_graph!(g, optimal_config)
-    if algorithm_config.load_domain == :edges
-        @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) ($(count(!e.blocked for (_, e) in edges(g))) editable) edges."
-    elseif algorithm_config.load_domain == :nodes
-        @info "Loaded graph ($(typeof(g))) with $(nv(g)) ($(count(!n.blocked for (_, n) in nodes(g))) editable) nodes and $(ne(g)) edges."
-    end
+    @info "Loaded graph ($(typeof(g))) with $(nv(g)) nodes and $(ne(g)) edges."
     trips = load_trips(trips_file(experiment_config), experiment_config.travelers, experiment_config.trip_type)
     @info "Loaded $(sum([length(trip_vector) for trip_vector in values(trips)])) unique trips ($(typeof(first(values(trips))[1]))) between $(length(unique([station for trip_vector in values(trips) for trip in trip_vector for station in [trip.origin, trip.destination]]))) stations."
 
@@ -452,23 +435,26 @@ function calculate_optimal_times(experiment_file)
             fraction=t.fraction,
             bike_speed=t.bike_speed,
             walk_speed=t.walk_speed,
+            car_speed=t.car_speed,
             pre_pt_bike=t.pre_pt_bike,
             post_pt_bike=t.post_pt_bike,
-            car_traffic_impact=Dict([(k, 0.0) for k in keys(t.car_traffic_impact)]),
-            bike_infrastructure_impact=Dict([(k, 0.0) for k in keys(t.bike_infrastructure_impact)]),
-            speed_limit_impact=Dict([(k, 0.0) for k in keys(t.speed_limit_impact)]),
+            car_traffic_impact=t.car_traffic_impact,
+            bike_infrastructure_impact=Dict([(k, minimum(values(t.bike_infrastructure_impact))) for k in keys(t.bike_infrastructure_impact)]),
+            speed_limit_impact=t.speed_limit_impact,
             slope_penalty=t.slope_penalty,
             intersection_penalty=Dict([(k, 0.0) for k in keys(t.intersection_penalty)]),
             bike_sharing_start=Dict([(k, 0.0) for k in keys(t.bike_sharing_start)]),
             bike_sharing_end=Dict([(k, 0.0) for k in keys(t.bike_sharing_end)]),
             bike=t.bike,
             bike_sharing=t.bike_sharing,
+            car=t.car,
             public_transport=t.public_transport,
         )
         )
         for t in travelers])
     trips_new = Dict([(trip_origin, [@set trip.traveler = optimal_travelers[trip.traveler.id] for trip in trip_vector]) for (trip_origin, trip_vector) in trips])
 
+    @info "Calculating travel times."
     sps, _, _ = create_shortest_path_states(g, trips_new; aggregator=EverythingAggregator)
     trips = Dict{Int,valtype(trips_new)}()
     for state in sps
